@@ -20,6 +20,7 @@ var (
 	ErrBadPassword  = errors.New("用户名或密码错误")
 	ErrTokenInvalid = errors.New("登录状态已失效")
 	ErrProgressGone = errors.New("进度不存在")
+	ErrConflict     = errors.New("云端已有更新的存档")
 )
 
 type User struct {
@@ -65,12 +66,21 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS progress (
 	user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
 	data       TEXT NOT NULL,
-	updated_at TEXT NOT NULL
+	updated_at TEXT NOT NULL,
+	version    INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_exp ON sessions(expires_at);
 `)
-	return err
+	if err != nil {
+		return err
+	}
+	// 旧库迁移：progress.version 列（冲突检测基线；老数据视为版本 0）
+	if _, err := s.db.Exec(`ALTER TABLE progress ADD COLUMN version INTEGER NOT NULL DEFAULT 0`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column") {
+		return err
+	}
+	return nil
 }
 
 // ---- 用户 ----
@@ -134,15 +144,22 @@ func (s *Store) CreateSession(userID int64, ttl time.Duration) (plain string, er
 }
 
 func (s *Store) UserByToken(plain string) (*User, error) {
+	// expires_at 为 RFC3339（零填充，字典序 = 时间序）；过期令牌视为无效。
+	// 惰性清理：校验未命中时顺手删掉已过期的本令牌行，过期行不再累积。
+	now := time.Now().UTC().Format(time.RFC3339)
 	row := s.db.QueryRow(`
 SELECT u.id, u.username, u.password_hash, u.created_at
 FROM sessions s JOIN users u ON u.id = s.user_id
-WHERE s.token_hash = ?`, hashToken(plain))
+WHERE s.token_hash = ? AND s.expires_at > ?`, hashToken(plain), now)
 	u, err := scanUser(row)
+	if err == nil {
+		return u, nil
+	}
 	if errors.Is(err, ErrUserNotFound) {
+		_, _ = s.db.Exec(`DELETE FROM sessions WHERE token_hash = ? AND expires_at <= ?`, hashToken(plain), now)
 		return nil, ErrTokenInvalid
 	}
-	return u, err
+	return nil, err
 }
 
 func (s *Store) DeleteSession(plain string) error {
@@ -163,24 +180,65 @@ func hashToken(plain string) string {
 
 // ---- 进度 ----
 
-func (s *Store) GetProgress(userID int64) (data string, updatedAt time.Time, err error) {
+// ProgressVersion：进度版本号。冲突检测用整数比较（RFC3339 秒级字符串同秒必碰撞，
+// 不能做基线比较），version 单调递增，客户端原样回传上次同步到的版本。
+type ProgressVersion int64
+
+func (s *Store) GetProgress(userID int64) (data string, updatedAt time.Time, version ProgressVersion, err error) {
 	var ts string
-	err = s.db.QueryRow(`SELECT data, updated_at FROM progress WHERE user_id = ?`, userID).Scan(&data, &ts)
+	err = s.db.QueryRow(`SELECT data, updated_at, version FROM progress WHERE user_id = ?`, userID).Scan(&data, &ts, &version)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", time.Time{}, ErrProgressGone
+		return "", time.Time{}, 0, ErrProgressGone
 	}
 	updatedAt, _ = time.Parse(time.RFC3339, ts)
-	return data, updatedAt, err
+	return data, updatedAt, version, err
 }
 
-// PutProgress 覆盖式保存（last-write-wins，由调用方比较时间戳）。
-func (s *Store) PutProgress(userID int64, data string) (time.Time, error) {
+// PutProgress 覆盖式保存；若 baseVersion >= 0 则做原子条件写
+// （单条 UPDATE ... WHERE version = base，RowsAffected==0 → ErrConflict），
+// 无存档时基线必须为 -1（无存档 = 任何版本之前的状态）。
+func (s *Store) PutProgress(userID int64, data string, baseVersion ProgressVersion) (time.Time, ProgressVersion, error) {
 	now := time.Now().UTC()
-	_, err := s.db.Exec(`
-INSERT INTO progress(user_id, data, updated_at) VALUES(?,?,?)
-ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
-		userID, data, now.Format(time.RFC3339))
-	return now, err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return time.Time{}, 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var cur ProgressVersion
+	err = tx.QueryRow(`SELECT version FROM progress WHERE user_id = ?`, userID).Scan(&cur)
+	if errors.Is(err, sql.ErrNoRows) {
+		if baseVersion != -1 {
+			return time.Time{}, 0, ErrConflict
+		}
+		if _, err = tx.Exec(`INSERT INTO progress(user_id, data, updated_at, version) VALUES(?,?,?,0)`,
+			userID, data, now.Format(time.RFC3339)); err != nil {
+			return time.Time{}, 0, err
+		}
+		if err = tx.Commit(); err != nil {
+			return time.Time{}, 0, err
+		}
+		return now, 0, nil
+	}
+	if err != nil {
+		return time.Time{}, 0, err
+	}
+	if baseVersion >= 0 && cur != baseVersion {
+		return time.Time{}, 0, ErrConflict
+	}
+	newVersion := cur + 1
+	res, err := tx.Exec(`UPDATE progress SET data = ?, updated_at = ?, version = ? WHERE user_id = ?`,
+		data, now.Format(time.RFC3339), newVersion, userID)
+	if err != nil {
+		return time.Time{}, 0, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return time.Time{}, 0, ErrConflict
+	}
+	if err = tx.Commit(); err != nil {
+		return time.Time{}, 0, err
+	}
+	return now, newVersion, nil
 }
 
 func isUniqueErr(err error) bool {

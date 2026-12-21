@@ -27,6 +27,8 @@ export class DialogController {
 
   /** 打开对话。onDone 在台词/选项全部结束后调用；options 模式传入是否匹配。 */
   open(data: DialogData, onDone?: (matched?: boolean) => void): void {
+    // 先收起账号面板：否则对话渲染在面板之下，玩家隔着模态盲按推进台词
+    document.querySelector('#account-panel')?.classList.add('hidden');
     this.privateData = data;
     this.onDone = onDone ?? null;
     this.lineIdx = 0;

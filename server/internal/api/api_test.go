@@ -146,26 +146,43 @@ func TestProgressFlow(t *testing.T) {
 	if res.StatusCode != http.StatusNotFound {
 		t.Fatalf("无存档应 404，得到 %d", res.StatusCode)
 	}
-	// 保存
-	res, out := do(t, ts, http.MethodPut, "/api/v1/progress", token, map[string]string{"data": `{"done":2}`})
+	// 保存（首次推送：baseVersion 缺省 = -1）
+	res, out := do(t, ts, http.MethodPut, "/api/v1/progress", token, map[string]any{"data": `{"done":2}`})
 	if res.StatusCode != 200 {
 		t.Fatalf("put: %d %v", res.StatusCode, out)
 	}
-	serverUpdated, _ := out["updatedAt"].(string)
+	if v, _ := out["version"].(float64); v != 0 {
+		t.Fatalf("首次保存版本应为 0，得到 %v", out["version"])
+	}
 	// 读取
 	res, out = do(t, ts, http.MethodGet, "/api/v1/progress", token, nil)
 	if res.StatusCode != 200 || out["data"] != `{"done":2}` {
 		t.Fatalf("get: %d %v", res.StatusCode, out)
 	}
-	// 带基线的冲突：基线与服务器不一致 → 409
-	res, _ = do(t, ts, http.MethodPut, "/api/v1/progress", token, map[string]string{"data": `{"done":3}`, "baseUpdatedAt": "1999-01-01T00:00:00Z"})
+	if v, _ := out["version"].(float64); v != 0 {
+		t.Fatalf("get 版本应为 0，得到 %v", out["version"])
+	}
+	// 带基线的冲突：基线与服务器版本不一致 → 409
+	res, out = do(t, ts, http.MethodPut, "/api/v1/progress", token, map[string]any{"data": `{"done":3}`, "baseVersion": 99})
 	if res.StatusCode != http.StatusConflict {
 		t.Fatalf("过期基线应 409，得到 %d", res.StatusCode)
 	}
-	// 基线一致 → 覆盖成功
-	res, _ = do(t, ts, http.MethodPut, "/api/v1/progress", token, map[string]string{"data": `{"done":4}`, "baseUpdatedAt": serverUpdated})
+	if sd, _ := out["serverData"].(map[string]any); sd == nil {
+		t.Fatalf("409 应带 serverData，得到 %v", out)
+	}
+	// 基线一致 → 覆盖成功且版本 +1
+	res, out = do(t, ts, http.MethodPut, "/api/v1/progress", token, map[string]any{"data": `{"done":4}`, "baseVersion": 0})
 	if res.StatusCode != 200 {
 		t.Fatalf("一致基线应 200，得到 %d", res.StatusCode)
+	}
+	if v, _ := out["version"].(float64); v != 1 {
+		t.Fatalf("覆盖后版本应为 1，得到 %v", out["version"])
+	}
+	// 无存档用户带基线推送 → 409（防复活覆盖）
+	token2 := register(t, ts, "无档者", "secret123")
+	res, _ = do(t, ts, http.MethodPut, "/api/v1/progress", token2, map[string]any{"data": `{"x":1}`, "baseVersion": 0})
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("无存档带基线应 409，得到 %d", res.StatusCode)
 	}
 }
 

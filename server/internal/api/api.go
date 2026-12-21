@@ -147,8 +147,13 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// maxBodyBytes：请求体上限（解码前生效，防超大 JSON 打满内存）。
+// 1MB + JSON 结构开销余量；progress 的 data 字段另有精确上限（maxProgressBytes）。
+const maxBodyBytes = 1 << 20 + 4096
+
 func decodeBody(r *http.Request, v any) error {
 	defer r.Body.Close()
+	r.Body = http.MaxBytesReader(nil, r.Body, maxBodyBytes)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	return dec.Decode(v)

@@ -59,25 +59,71 @@ func TestSessionLifecycle(t *testing.T) {
 	}
 }
 
+// 回归：过期会话必须失效（TTL 曾完全无效——UserByToken 不查 expires_at）。
+func TestSessionExpiry(t *testing.T) {
+	st := openTestStore(t)
+	u, _ := st.CreateUser("过期君", "h")
+	plain, err := st.CreateSession(u.ID, -time.Hour) // 已过期
+	if err != nil || plain == "" {
+		t.Fatalf("CreateSession: %v %q", err, plain)
+	}
+	if _, err := st.UserByToken(plain); err != ErrTokenInvalid {
+		t.Fatalf("过期令牌应返回 ErrTokenInvalid，得到 %v", err)
+	}
+	// 有效令牌不受影响
+	plain2, _ := st.CreateSession(u.ID, time.Hour)
+	if _, err := st.UserByToken(plain2); err != nil {
+		t.Fatalf("未过期令牌应有效，得到 %v", err)
+	}
+}
+
 func TestProgressPutGet(t *testing.T) {
 	st := openTestStore(t)
 	u, _ := st.CreateUser("存档君", "h")
-	if _, _, err := st.GetProgress(u.ID); err != ErrProgressGone {
+	if _, _, _, err := st.GetProgress(u.ID); err != ErrProgressGone {
 		t.Fatalf("空存档应返回 ErrProgressGone，得到 %v", err)
 	}
-	if _, err := st.PutProgress(u.ID, `{"quests":{"a":true}}`); err != nil {
+	if _, _, err := st.PutProgress(u.ID, `{"quests":{"a":true}}`, -1); err != nil {
 		t.Fatalf("PutProgress: %v", err)
 	}
-	data, upd, err := st.GetProgress(u.ID)
-	if err != nil || data != `{"quests":{"a":true}}` || upd.IsZero() {
-		t.Fatalf("GetProgress: %v %q %v", err, data, upd)
+	data, upd, ver, err := st.GetProgress(u.ID)
+	if err != nil || data != `{"quests":{"a":true}}` || upd.IsZero() || ver != 0 {
+		t.Fatalf("GetProgress: %v %q %v %d", err, data, upd, ver)
 	}
-	if _, err := st.PutProgress(u.ID, `{"quests":{"a":false}}`); err != nil {
+	if _, _, err := st.PutProgress(u.ID, `{"quests":{"a":false}}`, 0); err != nil {
 		t.Fatalf("覆写: %v", err)
 	}
-	data, _, _ = st.GetProgress(u.ID)
-	if data != `{"quests":{"a":false}}` {
-		t.Fatalf("应为新值，得到 %q", data)
+	data, _, ver, _ = st.GetProgress(u.ID)
+	if data != `{"quests":{"a":false}}` || ver != 1 {
+		t.Fatalf("应为新值且版本递增，得到 %q %d", data, ver)
+	}
+}
+
+// 回归：冲突检测必须是原子的版本基线比较（曾为「读-比-写」三步，并发下静默丢更新；
+// 且 RFC3339 秒级时间戳同秒写入必碰撞）。
+func TestProgressConflictVersion(t *testing.T) {
+	st := openTestStore(t)
+	u, _ := st.CreateUser("冲突君", "h")
+	// 首次推送（无基线）
+	if _, _, err := st.PutProgress(u.ID, `{"v":1}`, -1); err != nil {
+		t.Fatalf("首次推送: %v", err)
+	}
+	// 基线过期（模拟另一设备已推送）→ 冲突
+	if _, _, err := st.PutProgress(u.ID, `{"v":2}`, 99); err != ErrConflict {
+		t.Fatalf("过期基线应 ErrConflict，得到 %v", err)
+	}
+	// 无存档时带基线 → 冲突（防「删除后复活」类覆盖）
+	u2, _ := st.CreateUser("无档君", "h")
+	if _, _, err := st.PutProgress(u2.ID, `{"x":1}`, 0); err != ErrConflict {
+		t.Fatalf("无存档带基线应 ErrConflict，得到 %v", err)
+	}
+	// 正确基线 → 成功且版本 +1
+	if _, _, err := st.PutProgress(u.ID, `{"v":3}`, 0); err != nil {
+		t.Fatalf("正确基线: %v", err)
+	}
+	_, _, ver, _ := st.GetProgress(u.ID)
+	if ver != 1 {
+		t.Fatalf("版本应为 1，得到 %d", ver)
 	}
 }
 
@@ -85,14 +131,14 @@ func TestDeleteUserCascades(t *testing.T) {
 	st := openTestStore(t)
 	u, _ := st.CreateUser("注销君", "h")
 	plain, _ := st.CreateSession(u.ID, time.Hour)
-	_, _ = st.PutProgress(u.ID, `{"x":1}`)
+	_, _, _ = st.PutProgress(u.ID, `{"x":1}`, -1)
 	if err := st.DeleteUser(u.ID); err != nil {
 		t.Fatalf("DeleteUser: %v", err)
 	}
 	if _, err := st.UserByToken(plain); err != ErrTokenInvalid {
 		t.Fatalf("会话应级联删除，得到 %v", err)
 	}
-	if _, _, err := st.GetProgress(u.ID); err != ErrProgressGone {
+	if _, _, _, err := st.GetProgress(u.ID); err != ErrProgressGone {
 		t.Fatalf("进度应级联删除，得到 %v", err)
 	}
 }

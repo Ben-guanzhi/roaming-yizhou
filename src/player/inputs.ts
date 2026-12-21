@@ -74,6 +74,10 @@ export class InputController {
 
   private bindKeyboard(): void {
     window.addEventListener('keydown', (e) => {
+      // OS 长按重复不触发游戏动作（否则 ESC 长按连发开合暂停、E 连打）
+      if (e.repeat) return;
+      // 焦点在输入控件（账号面板等模态表单）时：不拦截游戏键、不驱动角色移动
+      if (this.isTyping()) return;
       if (e.code === 'KeyE' || e.code === 'Space') {
         this.cb.onInteract();
         e.preventDefault();
@@ -91,6 +95,14 @@ export class InputController {
       this.keys.clear();
       this.stick.active = false;
     });
+  }
+
+  /** 当前焦点是否在文本输入控件中（是 → 游戏键盘输入全部让位）。 */
+  private isTyping(): boolean {
+    const el = typeof document !== 'undefined' ? document.activeElement : null;
+    if (!el || !el.tagName) return false;
+    const tag = el.tagName.toUpperCase();
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (el as HTMLElement).isContentEditable === true;
   }
 
   private bindPointer(): void {

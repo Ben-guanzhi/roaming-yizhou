@@ -120,8 +120,8 @@ class Game {
   private menu: MenuController;
   private cloud: CloudClient;
   private account: AccountPanel;
-  /** 上次与云端同步到的服务器时间（用于冲突检测） */
-  private lastCloudSync = '';
+  /** 上次与云端同步到的服务器版本号（冲突检测基线；-1 = 还没有云端版本） */
+  private lastCloudVersion = -1;
 
   constructor() {
     if (!isWebGLAvailable()) failWebGL();
@@ -137,8 +137,8 @@ class Game {
 
     this.input = new InputController({
       onInteract: () => this.handleConfirm(),
-      onMenu: () => this.togglePause(),
-      onPhoto: () => this.photo.toggle(),
+      onMenu: () => this.handleEsc(),
+      onPhoto: () => this.togglePhoto(),
     });
 
     this.dialog = new DialogController($('#dialog-overlay'));
@@ -146,13 +146,13 @@ class Game {
     this.questPanel = new QuestPanelController();
     this.pause = new PauseController({
       onResume: () => this.pause.close(),
-      onQuest: () => { this.pause.yieldToQuest(); this.questPanel.open(this.activeQuestLines().map((l) => l.quest), this.progress); },
+      onQuest: () => { this.pause.close(); this.questPanel.open(this.activeQuestLines().map((l) => l.quest), this.progress); },
       onToggleSound: () => this.toggleSound(),
       onToggleQuality: () => this.toggleQuality(),
       onBackToMenu: () => { void this.backToMenu(); },
     });
     this.photo = new PhotoMode(
-      ['menu', 'loading-overlay', 'hud', 'dialog-overlay', 'quest-panel', 'pause-panel'],
+      ['menu', 'loading-overlay', 'hud', 'dialog-overlay', 'quest-panel', 'pause-panel', 'account-panel'],
       () => {},
     );
 
@@ -192,13 +192,13 @@ class Game {
       },
       onLogout: async () => {
         await this.cloud.logout();
-        this.lastCloudSync = '';
+        this.lastCloudVersion = -1;
         this.menu.syncState(this.progress, null);
         this.account.refreshUser(null);
       },
       onDelete: async () => {
         await this.cloud.deleteAccount();
-        this.lastCloudSync = '';
+        this.lastCloudVersion = -1;
         clearProgress();
         this.progress = loadProgress();
         this.applySettings();
@@ -206,10 +206,10 @@ class Game {
         this.account.refreshUser(null);
       },
       onSync: async () => {
-        const before = this.lastCloudSync;
+        const before = this.lastCloudVersion;
         await this.pullCloud();
-        if (!before && !this.lastCloudSync) return '云端还没有存档，先玩一会儿再同步。';
-        return `已同步（云端时间 ${this.lastCloudSync || '—'}）`;
+        if (before === -1 && this.lastCloudVersion === -1) return '云端还没有存档，先玩一会儿再同步。';
+        return `已同步（云端版本 v${Math.max(0, this.lastCloudVersion)}）`;
       },
     });
 
@@ -298,18 +298,25 @@ class Game {
     this.hud.setQuestLines(this.activeQuestLines());
   }
 
+  /** 当前是否有模态覆盖层打开（账号面板 / 任务面板 / 民俗小游戏 / 对话 / 暂停 / 拍照）。 */
+  private anyModalOpen(): boolean {
+    return this.account.isOpen || this.questPanel.isOpen || this.folkGame.isActive
+      || this.dialog.isOpen || this.pause.isOpen || this.photo.isActive;
+  }
+
   /** E / 空格 / 交互按钮的统一确认入口：按当前模态分派。 */
   private handleConfirm(): void {
     if (!this.manager.playing) return;
     // 对话打开时，E / 点击用于推进台词（sequence 模式下一条；options 模式忽略，必须点选项）
     if (this.dialog.isOpen) { this.dialog.advance(); return; }
-    if (this.pause.isOpen || this.photo.isActive || this.folkGame.isActive) return;
+    // 其余任何模态（账号 / 任务面板 / 暂停 / 拍照 / 小游戏）打开时，E 不做交互
+    if (this.anyModalOpen()) return;
     this.handleInteract();
   }
 
   /** E 键 / 按钮：触发最近交互点。 */
   private handleInteract(): void {
-    if (!this.manager.playing || this.pause.isOpen || this.dialog.isOpen || this.photo.isActive || this.folkGame.isActive) return;
+    if (!this.manager.playing || this.anyModalOpen()) return;
     if (this.interactCooldown) return;
     this.interactCooldown = true;
     window.setTimeout(() => { this.interactCooldown = false; }, 350);
@@ -426,7 +433,7 @@ class Game {
     try {
       const remote = JSON.parse(cp.data) as ProgressData;
       this.progress = mergeProgress(this.progress, remote);
-      this.lastCloudSync = cp.updatedAt;
+      this.lastCloudVersion = cp.version;
       saveProgress(this.progress);
       this.applySettings();
       this.menu.syncState(this.progress, this.cloud.session);
@@ -443,20 +450,20 @@ class Game {
     this.syncMenuButtons();
   }
 
-  /** 本地保存 + （已登录时）异步推送云端；冲突则合并。 */
+  /** 本地保存 + （已登录时）异步推送云端；冲突则合并（基线为上次同步到的服务器版本）。 */
   private persist(): void {
     saveProgress(this.progress);
     if (!this.cloud.session) return;
-    void this.cloud.putProgress(this.progress, this.lastCloudSync || undefined).then((res) => {
+    void this.cloud.putProgress(this.progress, this.lastCloudVersion).then((res) => {
       if (res.ok) {
-        this.lastCloudSync = res.updatedAt;
+        this.lastCloudVersion = res.version;
         return;
       }
       if (!res.server.data) return;
       try {
         const remote = JSON.parse(res.server.data) as ProgressData;
         this.progress = mergeProgress(this.progress, remote);
-        this.lastCloudSync = res.server.updatedAt;
+        this.lastCloudVersion = res.server.version;
         saveProgress(this.progress);
         this.applySettings();
         this.menu.syncState(this.progress, this.cloud.session);
@@ -546,6 +553,8 @@ class Game {
 
   private async backToMenu(): Promise<void> {
     this.pause.close();
+    this.questPanel.hide();
+    this.dialog.close();
     this.hud.hide();
     this.folkGame.close();
     this.ui.showLoading('回到主菜单…');
@@ -555,10 +564,22 @@ class Game {
     this.menu.syncState(this.progress);
   }
 
-  private togglePause(): void {
+  /** Esc 统一分派：按「最上层模态优先」关闭，无任何模态时开/关暂停面板（不叠加）。 */
+  private handleEsc(): void {
     if (!this.manager.playing) return;
+    if (this.account.isOpen) { this.account.close(); return; }
+    if (this.questPanel.isOpen) { this.questPanel.hide(); return; }
+    if (this.folkGame.isActive) { this.folkGame.close(); return; }
+    if (this.dialog.isOpen) { this.dialog.close(); return; }
+    if (this.photo.isActive) { this.photo.set(false); return; }
     if (this.pause.isOpen) this.pause.close();
     else this.pause.open(this.progress);
+  }
+
+  /** P 键：拍照模式开关；其他模态打开时不切换（避免输入中误触/叠加）。 */
+  private togglePhoto(): void {
+    if (this.account.isOpen || this.questPanel.isOpen || this.dialog.isOpen || this.folkGame.isActive) return;
+    this.photo.toggle();
   }
 }
 

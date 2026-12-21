@@ -12,6 +12,7 @@ import {
 import { buildHumanoidGeo, humanoidMaterial } from '../core/humanoid';
 import { GROUND_WARM, FOG_SKY, SKY_TOP_WARM, SKY_MID_WARM } from '../core/palette';
 import { InteractionRegistry } from '../interactions/registry';
+import type { Player } from '../player/player';
 
 const C = {
   stall: 0xb8734a, stall2: 0xa85a3a, roof: 0x8a4a32, canopy: 0xd05a3a,
@@ -33,8 +34,12 @@ export class MarketScene implements SceneModule {
   private cloudGroup = new THREE.Group();
   private instanced: THREE.InstancedMesh[] = [];
   private colliders: Array<{ cx: number; cz: number; hx: number; hz: number }> = [];
+  private player!: Player;
 
   create(ctx: SceneContext): void {
+    this.player = ctx.player;
+    this.player.clearColliders();
+    this.colliders.length = 0;
     ctx.player.teleport(0, 6); // 南面牌坊内侧出生（相机在身后 z≈13.7，不会被牌坊横梁遮住）
     this.buildLighting();
     this.buildGround();
@@ -68,6 +73,7 @@ export class MarketScene implements SceneModule {
     this.colliders.length = 0;
     this.interactions.clear();
     while (this.scene.children.length > 0) this.scene.remove(this.scene.children[0]);
+    this.player.clearColliders();
   }
 
   private buildLighting(): void {
@@ -229,6 +235,8 @@ export class MarketScene implements SceneModule {
   }
 
   private registerInteractions(): void {
+    // 碰撞体注册（与其余三场景一致：构建期收集，注册期一次性交给玩家）
+    for (const c of this.colliders) this.player.addCollider(c);
     this.interactions.register({
       id: 'npc-jiejie', label: '和圩日阿姐搭话', kind: 'npc',
       x: -3.4, z: 6.5, radius: 2.4,

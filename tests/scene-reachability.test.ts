@@ -101,6 +101,14 @@ const CASES: SceneCase[] = [
 
 describe('场景可达性：出生点可达且所有交互点可触发', () => {
   for (const { name, make } of CASES) {
+    it(`${name}：create 后碰撞体已注册给玩家（防「构建了但没注册」漏网）`, () => {
+      const scene = make();
+      const spawn = { x: 0, z: 0 };
+      const colliders: Collider[] = [];
+      scene.create(makeCtx(scene, spawn, colliders) as never);
+      expect(colliders.length, `${name} 未向玩家注册任何碰撞体`).toBeGreaterThan(0);
+    });
+
     it(`${name}：出生点不在碰撞体内`, () => {
       const scene = make();
       const spawn = { x: 0, z: 0 };

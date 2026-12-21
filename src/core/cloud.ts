@@ -14,6 +14,8 @@ export interface CloudUser {
 export interface CloudProgress {
   data: string;
   updatedAt: string;
+  /** 冲突检测基线版本号；-1 = 云端无存档（客户端首次推送） */
+  version: number;
 }
 
 export interface Session {
@@ -159,16 +161,17 @@ export class CloudClient {
   }
 
   /**
-   * 推送本地进度；冲突（云端更新）时返回服务端版本，由调用方决定合并。
+   * 推送本地进度；冲突（云端版本更新）时返回服务端版本，由调用方决定合并。
+   * baseVersion = -1（缺省）表示本地还没有云端版本（首次推送，允许创建）。
    */
-  async putProgress(p: ProgressData, baseUpdatedAt?: string): Promise<{ ok: true; updatedAt: string } | { ok: false; server: CloudProgress }> {
-    if (!this.token) return { ok: false, server: { data: '', updatedAt: '' } };
+  async putProgress(p: ProgressData, baseVersion = -1): Promise<{ ok: true; updatedAt: string; version: number } | { ok: false; server: CloudProgress }> {
+    if (!this.token) return { ok: false, server: { data: '', updatedAt: '', version: -1 } };
     try {
       const out = await this.request<CloudProgress>('PUT', '/api/v1/progress', {
         data: JSON.stringify(p),
-        baseUpdatedAt,
+        baseVersion,
       });
-      return { ok: true, updatedAt: out.updatedAt };
+      return { ok: true, updatedAt: out.updatedAt, version: out.version };
     } catch (e) {
       const conflict = (e as CloudError & { body?: { serverData?: CloudProgress } }).body?.serverData;
       if (conflict) return { ok: false, server: conflict };
