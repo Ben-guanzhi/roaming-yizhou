@@ -1,0 +1,164 @@
+# 漫游宜州 · 深度分析与优化完善计划
+
+> 分析日期：2026-12-21 · 分析方式：全量源码静态审查（前端 34 文件 / 服务端 7 文件 / 测试 12 文件）+ 主代理逐条交叉验证高危论断 + 基线实测。
+> 所有高危项（P0）均有代码行级证据，已排除误报。
+
+## 0. 健康基线（实测）
+
+| 检查 | 结果 |
+|---|---|
+| `npx vitest run` | ✅ 12 文件 / 74 用例全过（2.4s） |
+| `npx tsc --noEmit` | ✅ 零错误 |
+| `npx vite build` | ✅ 573 KB JS（gzip 153 KB，主体为 three.js）+ 9.6 KB CSS |
+| git | ❌ **无版本控制仓库**（`git rev-parse` 报 not a repository） |
+| 测试盲区 | ⚠️ 全部测试只覆盖纯函数；输入/UI/状态机/场景构建/Go 端过期逻辑零覆盖 |
+
+结论：工程底盘（类型、测试、构建）是健康的，问题集中在**功能正确性、资源管理、状态机、服务端安全**四层。
+
+---
+
+## 1. 问题总览（按严重度）
+
+### P0 — 立即修（功能破坏 / 数据风险，均已验证）
+
+| # | 问题 | 证据 | 影响 |
+|---|---|---|---|
+| P0-1 | **market 场景碰撞体从未注册给玩家**：`colliders[]` 构建了 10+ 个盒体但 `create()` 从不调用 `player.addCollider`（其余三场景均有） | `src/scenes/market.ts:38-49,108-187`；grep `addCollider` 仅 sipailou/huaiyuan/xiajian 命中 | 整个歌圩集市无阻挡：玩家穿越摊位、戏台、牌坊柱、小游戏设施。且 `scene-reachability.test.ts` 对 market 恒真通过（收集到的碰撞体恒为空），测试完全掩盖 |
+| P0-2 | **账号面板/拍照模式不在模态封锁链中**：`handleConfirm`/`handleInteract` 只检查 dialog/pause/photo/folkGame，不含 account-panel；ESC（`togglePause`）也不检查已开模态 | `src/main.ts:302-310,556-561` | 账号面板打开时按 E 隔着模态"盲按"推进对话；对话/任务面板/暂停可相互叠加；P 键在输入框打字时仍可切拍照 |
+| P0-3 | **键盘输入无焦点过滤、无 repeat 守卫**：`keydown` 直接 `keys.add` 且 E/Space/ESC/P 无 `e.repeat`、无 `document.activeElement` 判断 | `src/player/inputs.ts:74-87`（grep `repeat` 零命中） | 登录表单打 W/A/S/D 驱动角色移动+相机旋转；长按 ESC 以系统重复速率开合暂停；输入框内空格被 preventDefault |
+| P0-4 | **服务端会话永不过期**：`UserByToken` 只按 `token_hash` 查询，忽略 `expires_at`（表里有列有索引）；`DeleteUserSessions` 是死代码 | `server/internal/store/store.go:133-137` | `TokenTTL`（720h）形同虚设；令牌泄露永久有效；过期会话行无限累积 |
+| P0-5 | **云存档冲突检测 TOCTOU**：基线比较→二次读→写入是三个独立操作，无事务；时间戳 RFC3339 无小数秒，同秒写入字符串相同 | `server/internal/api/progress.go:47-58`、`store.go:82,127` | 双设备并发保存静默丢更新——恰是该机制要防的场景；高频存档下时间戳碰撞几乎必然 |
+| P0-6 | **仓库内存在真实数据库文件**：`server/server/data/roaming.db{,-wal,-shm}`（164KB WAL）。根因：默认 `DB_PATH` 相对路径 + README 指引 `cd server && go run` 落错目录；`.gitignore` 的 `server/*.db` 匹配不到嵌套路径，且无 `.db-wal/-shm` 模式 | `server/server/data/` 实测存在 | 一旦 `git add -A` 即泄露全部用户数据（密码哈希、令牌哈希、存档）；`.dockerignore` 只挡 `server/data`，同样漏掉嵌套路径 |
+
+### P1 — 本迭代修（正确性缺陷，用户可感知）
+
+| # | 问题 | 证据 |
+|---|---|---|
+| P1-1 | **huaiyuan 三处资源泄漏**：`waterGeo`（:297）不入 `builtGeos` 不单独 dispose；支巷摊 `snackStallGeo()`（:267）未登记；婆婆摊（:351）几何+全新材质双泄漏。每次进出怀远泄漏一份 GPU buffer | `src/scenes/huaiyuan.ts:132-147,267,297,351` |
+| P1-2 | **xiajian 水面"起伏"方向错误**：对 `rotation.x=-π/2` 的面片 `pos.setY()`，局部 Y 映射后垂直分量为零 → 实际是水平抖动，注释意图未实现。正确写法见 huaiyuan:124 的 `setZ` | `src/scenes/xiajian.ts:158-165` |
+| P1-3 | **交互半径口径分叉**：`nearest(x,z,2.6)` 在 main 硬编码，defs 声明 radius>2.6 的点（raft 3.2、stage 2.8、folkgame 3.0、checkin-gate 3.0）实际只按 2.6 生效；可达性测试却按 `d.radius` 全半径搜索 → 测试过而运行时无反应 | `src/main.ts:272,317`、`src/interactions/registry.ts:40-49`、`tests/scene-reachability.test.ts:120-133` |
+| P1-4 | **离筏传送可锁死**：`leaveRaft` 沿法线外推 5.0 不校验落点；急弯处可能落入相邻河段水盒，而碰撞解算对"起点已在盒内"永久判碰（项目自身已文档化该锁死特性） | `src/scenes/xiajian.ts:225-236`、`src/player/player.ts:14-46` |
+| P1-5 | **服务端无请求体大小限制**：`decodeBody` 无 `http.MaxBytesReader`；progress 的 1MB 检查在解码之后 | `server/internal/api/api.go:151-156`、`progress.go:41` |
+| P1-6 | **限速器反代后失效**：只认 `RemoteAddr`，经 Caddy 后所有用户共享一个 IP 计数（10 次/分钟误伤）；且仅覆盖 register/login | `server/internal/api/api.go:139-145,69-71` |
+| P1-7 | **docker-compose 8080 绑 0.0.0.0**：绕过 Caddy 直连明文 HTTP，密码可被截获 | `docker-compose.yml:8` |
+| P1-8 | **Dockerfile `golang:1.27-alpine` 疑似不存在 tag**（当前最新 1.23/1.24 世代），`go.mod` 同写 1.27.1 → `docker compose up --build` 可能直接失败（待实测） | `Dockerfile:15`、`server/go.mod:3` |
+| P1-9 | **`updateOnRaft` 永远返回 false**：签名与注释承诺"到达终点"，函数体硬编码 `return false`，调用方也不消费 → 死接口误导 | `src/player/player.ts:144-162` |
+| P1-10 | **竹林用 `Math.random()`**：破坏确定性（每次进场景布局不同）且无河道/建筑避让，可能压河道；同文件其他撒点均用固定种子 LCG | `src/scenes/xiajian.ts:374-376` |
+| P1-11 | **questPanel 用 innerHTML 插值任务文案**：当前静态数据无风险，但文件头明言"待文化顾问整体替换"——替换即成注入面 | `src/ui/questPanel.ts:31` |
+
+### P2 — 重构窗口（架构 / 性能）
+
+| # | 问题 | 证据 / 收益 |
+|---|---|---|
+| P2-1 | **四场景骨架高度重复 + 资源释放不一致**：`buildLighting`/NPC 摆放/云漂移/dispose 样板四份同构手写；P1-1、P0-1 正是手写不一致的根因。→ 抽 `SceneBase` + 统一资源登记器（geo/material/instanced 登记即释放），顺带消灭 buildSkyDome 材质泄漏（assets.ts:218）与 huaiyuan userData 材质缓存（:220-229） | 从根上杜绝"漏登记"类泄漏 |
+| P2-2 | **交互 handler 策略层是死代码**：`registerHandler`/`InteractContext`/`trigger` 全仓无调用方，实际分发在 `main.ts` 的 `def.kind` switch，且参数类型放宽绕过 `InteractKind` 联合类型。`InteractDef.once` 字段同样全链路无消费 | `src/interactions/registry.ts:16,27-29,53-56`、`src/main.ts:323-399`、`src/core/types.ts:31-32` |
+| P2-3 | **UIRegistry 模块注册机制死代码**：`modules` 数组无 `add()` 调用方，`hideMenu` 的循环空转；HUD/dialog 残留状态靠 main 手动管理 | `src/ui/registry.ts:15,29-31,43-51` |
+| P2-4 | **Draw Call 优化**：松树 4 Mesh/棵 × 17 棵 ≈ 60+ draws（应 InstancedMesh 2 draws 覆盖）；商铺散件（招牌/窗/灯笼/门）未并入合并体，每店 4-5 draws × 17 店 ≈ 70+ draws。合计可减 100+ draws | `src/core/assets.ts:313-328`、`sipailou.ts:226-251`、`huaiyuan.ts:232-257` |
+| P2-5 | **水面动画每帧无条件重算+上传**（含玩家离河很远时）；`pathLength()` 每帧重算可缓存；低画质档 `quality` 参数传入但四场景零使用（唯一效果是 pixelRatio） | `huaiyuan.ts:119-126`、`xiajian.ts:158-165,176-177`、`sceneManager.ts:26,117` |
+| P2-6 | **`preserveDrawingBuffer: true` 常开**：阻止浏览器交换缓冲优化全程拖累合成；若仅截图需要应临时开关 | `src/core/renderer.ts:17` |
+| P2-7 | **HUD 每帧全量重建 innerHTML**：任务线内容实际只在事件时变化 | `src/ui/hud.ts:60-92`、`src/main.ts:270-272` |
+| P2-8 | **每帧分配**：`OrbitCamera.update` 每帧 `new THREE.Vector3()`；行走摆臂用 wall-clock（暂停后相位跳变） | `src/player/camera.ts:26-33`、`player.ts:104-108` |
+| P2-9 | **场景 id 双轨制**：`SceneModule.id` 是中文标题（'下枧河'），`QUESTS` 键是英文（xiajian），`buildScene` switch 用英文——改名其一即静默断链 | `xiajian.ts:105`、`main.ts:262-264,529-536` |
+
+### P3 — 清理（低危 / 观感 / 文档）
+
+- huaiyuan 灯笼 InstancedMesh count=12 只填 8 个（:208-215）；蒸笼装饰悬浮（:275-277）；石阶超出碰撞体（:60-61,258）
+- sipailou 牌楼注释称门洞宽 4、实际开口 16，匾额悬空无承接——需产品口径确认（:141-177）；两条路面同高 Z-fighting（:129-135）
+- 水面纹理 offset.y 无限递减，长时游玩浮点精度下降（`assets.ts:103-106`，取模回绕即可）
+- AudioFX 与 AmbientMusic 各建一个 AudioContext，可共享（`audio.ts:28,129`）
+- 死代码：`collidersOf` getter、`camera3`/`camera3d` 同义重复、`transitionMs` 无实现、`splitEnv` 死代码、`C.sky` 未用
+- 四场景无世界边界碰撞，玩家可走出地面悬空（靠雾遮蔽，可接受但建议加边界）
+- 服务端：错误响应无机器可读 `code`；409 响应体形状与 200 不一致；`UserByToken` 每次返回 `password_hash` 不必要流转；`DELETE /account` 无再认证（令牌被盗即可不可逆销号）；`SetMaxOpenConns(1)` 使 WAL 读也串行化；Caddyfile 无安全头/HSTS
+- 魔法数字：交互半径 2.6 三处硬编码、`PLAYER_RADIUS` 在测试中复制、走廊宽 ±4.3/±4.8 三处耦合常数
+
+---
+
+## 2. 测试覆盖评估
+
+**现状**：74 用例全绿，但全部针对纯函数（合并/碰撞判定/任务状态机/触控向量/路径）。
+
+**缺口矩阵**：
+
+| 层 | 已覆盖 | 未覆盖（高价值） |
+|---|---|---|
+| 前端纯函数 | mergeProgress、quests 引擎、collision 解算、folkgame 判定、touch 向量、xiajian 路径 | — |
+| 场景构建 | reachability（mock 碰撞体） | **market 碰撞注册（P0-1 因此漏网）**、dispose 后资源归零、几何/材质登记完整性 |
+| 输入/UI | 无 | 模态互斥状态机（ESC/账号面板/拍照）、焦点过滤、repeat 守卫、DOM 渲染 |
+| 服务端 | auth CRUD、进度流、限速计数 | **会话过期（P0-4 因此漏网）**、冲突原子性、CORS、静态托管路径穿越、请求体上限、panic 恢复 |
+| 工程 | — | 无 git、无 CI、无 lint/format、无覆盖率度量 |
+
+**关键教训**：P0-1 与 P0-4 都是"测试恒真通过"掩盖的缺陷——mock 数据流与真实数据流分叉。修复时必须让测试消费与生产相同的注册路径（场景测试应断言"碰撞体数 > 0"，服务端测试应断言"过期令牌被拒"）。
+
+---
+
+## 3. 分阶段实施计划
+
+### 阶段 0：工程止血（半天）
+
+1. `git init` + 首次提交（**先**把 `server/server/data/` 删除并补 `.gitignore`：`*.db*`、`server/**/data/`；补 `.dockerignore` 对应条目）——P0-6
+2. 验证 `golang:1.27-alpine` tag 是否存在；不存在则 Dockerfile/go.mod 降到真实可用版本（如 1.23/1.24）——P1-8
+3. 加最小 CI（GitHub Actions：`npm ci && npx tsc --noEmit && npx vitest run && cd server && go test ./...`）
+
+**验收**：`git status` 干净；CI 绿。
+
+### 阶段 1：P0 修复（1-2 天）
+
+按依赖排序：
+
+1. **P0-1 market 碰撞**：`create()` 末尾补 `for (const c of this.colliders) ctx.player.addCollider(c)`（对齐其余三场景）；`scene-reachability.test.ts` 增加断言：每个场景注册碰撞体数 > 0（防同类漏网复发）
+2. **P0-2 模态栈**：引入统一模态管理（最小实现：`main.ts` 维护打开模态集合，`handleConfirm`/`togglePause`/`handleInteract` 查集合；账号面板加入封锁链与 PhotoMode 隐藏列表）
+3. **P0-3 输入守卫**：`keydown` 开头加 `if (e.repeat) return`（对 E/Space/ESC/P）；`document.activeElement` 为 input/textarea 时跳过游戏键与 preventDefault
+4. **P0-4 会话过期**：`UserByToken` 加 `AND s.expires_at > ?`；加启动时/定期清理 `DELETE FROM sessions WHERE expires_at < now`；补测试"过期令牌返回 401"
+5. **P0-5 冲突原子化**：进度表加 INTEGER `version` 列（或改 `UPDATE ... WHERE user_id=? AND updated_at=?` + `RowsAffected==0 → 409`），单条 SQL 完成比较+写入；补并发测试
+6. **P0-6 已并入阶段 0**
+
+**验收**：新增回归测试全绿；手动走查：集市撞墙、账号面板按 E 无反应、表单打字角色不动、过期令牌 401、双设备并发保存不丢。
+
+### 阶段 2：P1 修复（2-3 天）
+
+1. 资源泄漏三处（P1-1）：`waterGeo` 入 `builtGeos`；两处摊几何/材质登记
+2. 水面动画 `setY→setZ`（P1-2）
+3. 交互半径统一（P1-3）：提常量 `INTERACT_RADIUS` 或让 `nearest` 忽略调用方半径、以 `def.radius` 为准；测试与生产同口径
+4. 离筏传送安全检查（P1-4）：外推后检测落点是否在碰撞体内，是则投影回安全点
+5. 服务端：`MaxBytesReader` 中间件（P1-5）；XFF 可信代理解析或改内部端口 + progress 写限速（P1-6）；compose 绑 `127.0.0.1:8080:8080`（P1-7）
+6. `updateOnRaft` 返回真实到达状态或删除返回值（P1-9）；竹林改固定种子 + 避让（P1-10）；questPanel 改 DOM API（P1-11）
+
+**验收**：`npm test` + `go test ./...` 全绿；怀远/下枧反复进出 10 次后 `performance.memory` 无单调增长；河面有垂直起伏。
+
+### 阶段 3：架构重构（3-5 天，可并行）
+
+1. **SceneBase + 资源登记器**（P2-1）：四场景继承公共基类（灯光/云/NPC/dispose 模板），资源"登记即释放"；消灭 M1/M2 泄漏与四份样板
+2. **交互分发收编**（P2-2）：要么把 `main.ts` 的 switch 迁入 `registry.registerHandler`（恢复数据驱动设计），要么删掉死代码层——二选一，不留中间态
+3. **UIRegistry 清理**（P2-3）：删除死模块机制或让控制器真正注册
+4. **Draw Call 合并**（P2-4）：松树 InstancedMesh；商铺散件并入 `buildMergedBoxGeometry`。目标：单场景 < 100 draws（用现有 `[perf]` 自检行验证）
+5. **每帧开销**（P2-5~P2-8）：水面动画离屏跳过/低画质降频 + `pathLength` 缓存 + `quality` 真正落到场景（低画质减草簇/峰林密度）或删参数；`preserveDrawingBuffer` 按需开关；HUD 脏检查；相机向量复用
+6. **场景 id 统一**（P2-9）：`SceneModule` 增加 `sceneKey`（英文）与 `title`（中文）分离
+
+**验收**：`[perf]` 行 drawCalls 显著下降；四场景 dispose 后 `renderer.info.memory.geometries` 归零（可写测试）；构建体积不增。
+
+### 阶段 4：P3 清理 + 测试补强（持续）
+
+- 第 1 节 P3 清单逐项（多数 10 分钟内）
+- 测试补强优先级：场景 dispose 资源归零 > 模态状态机 > 服务端 CORS/静态托管/路径穿越 > 输入守卫
+- 文化合规：`docs/cultural-review.md` 流程已建立，补一条——文化顾问替换文本后必须过 `questPanel` 的 DOM API 化（P1-11 完成前替换有注入面）
+
+---
+
+## 4. 风险与决策点
+
+| 决策 | 建议 | 理由 |
+|---|---|---|
+| 交互半径口径 | 以 `def.radius` 为准，`nearest` 去掉调用方半径参数 | 数据归场景所有，main 不该钳制；测试已按 def.radius 写 |
+| 交互 handler 层 | 迁入 registry（恢复设计意图） | README 对外承诺"加枚举+注册策略，不改场景代码"，当前实现与文档不符 |
+| 冲突检测 | version 整数列 | 时间戳字符串比较在同秒内必碰撞，是 P0-5 的放大器；整数单调递增无此问题 |
+| 会话过期 | 查询时过滤 + 惰性清理 | 定期任务对单文件 SQLite 小服务属过度设计；查询过滤已堵住安全洞 |
+| 低画质档 | 让 `quality` 真正降载（减密度/跳动画）或删除参数 | 现状是"假开关"，用户切低画质无感知收益 |
+| go 1.27 | 先实测 tag 存在性再决定 | 若确存在（未来版本）则不动；不存在是部署阻断 |
+
+---
+
+## 5. 不在本计划范围
+
+- 玩法扩展（新场景/新任务线）——架构已支持（SceneModule + 数据驱动任务），按 README 扩展流程走即可
+- 文化文本考据——已有 `docs/cultural-review.md` 独立流程
+- 美术资产（缩略图贴图、水面反射）——README 已列为后续扩展，非缺陷
