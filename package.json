@@ -1,0 +1,23 @@
+{
+  "name": "roaming-yizhou",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "漫游宜州 — 低多边形网页城市漫游游戏（游戏化创作，非官方测绘产品）",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.170.0",
+    "typescript": "5.6.3",
+    "vite": "5.4.11",
+    "vitest": "2.1.8"
+  }
+}

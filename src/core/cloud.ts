@@ -1,0 +1,186 @@
+/**
+ * 账号会话与云存档客户端（对应 server/internal/api）。
+ * 令牌存 localStorage（独立 key，不进游戏进度），离线时全部降级为本地存档。
+ */
+import type { ProgressData } from './persistence';
+
+const SESSION_KEY = 'roaming-yizhou/account/v1';
+
+export interface CloudUser {
+  id: number;
+  username: string;
+}
+
+export interface CloudProgress {
+  data: string;
+  updatedAt: string;
+}
+
+export interface Session {
+  token: string;
+  user: CloudUser;
+}
+
+export function loadSession(): Session | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const s = JSON.parse(raw) as Session;
+    return s && typeof s.token === 'string' && s.user ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSession(s: Session | null): void {
+  try {
+    if (s) localStorage.setItem(SESSION_KEY, JSON.stringify(s));
+    else localStorage.removeItem(SESSION_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * API 基址：
+ * - 显式 VITE_API_BASE 优先；
+ * - 生产构建（由 Go 同源托管前端）默认相对路径 ''（同源，无跨域）；
+ * - 开发默认 http://localhost:8080。
+ */
+export const API_BASE: string = ((): string => {
+	const env = (import.meta as unknown as { env?: Record<string, string | boolean> }).env ?? {};
+	if (typeof env.VITE_API_BASE === 'string') return env.VITE_API_BASE;
+	return env.PROD ? '' : 'http://localhost:8080';
+})();
+
+export class CloudError extends Error {}
+
+/**
+ * 合并本地与云端进度：数组/集合取并集，任务完成取「或」，步骤取更大值。
+ * 这样跨设备游玩不会丢进度（云与本地各有独有进度时）。
+ */
+export function mergeProgress(local: ProgressData, remote: ProgressData): ProgressData {
+  const union = (a: string[], b: string[]) => Array.from(new Set([...a, ...b]));
+  const quests: Record<string, boolean> = { ...local.quests };
+  for (const [k, v] of Object.entries(remote.quests)) quests[k] = !!quests[k] || !!v;
+  const steps: Record<string, number> = { ...local.questSteps };
+  for (const [k, v] of Object.entries(remote.questSteps)) steps[k] = Math.max(steps[k] ?? 0, v);
+  return {
+    soundOn: local.soundOn,
+    quality: local.quality,
+    checkins: union(local.checkins, remote.checkins),
+    collected: union(local.collected, remote.collected),
+    visited: union(local.visited, remote.visited),
+    performed: union(local.performed, remote.performed),
+    folkGames: union(local.folkGames, remote.folkGames),
+    quests,
+    questSteps: steps,
+  };
+}
+
+export class CloudClient {
+  private token: string | null;
+
+  constructor(
+    private base: string = API_BASE,
+    private onTokenChange: (s: Session | null) => void = () => {},
+  ) {
+    this.token = loadSession()?.token ?? null;
+  }
+
+  get session(): Session | null {
+    return loadSession();
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const res = await fetch(`${this.base}${path}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await res.text();
+    let json: unknown = null;
+    try { json = text ? JSON.parse(text) : null; } catch { json = null; }
+    if (!res.ok) {
+      const msg = (json as { error?: string } | null)?.error ?? `请求失败（${res.status}）`;
+      const err = new CloudError(msg) as CloudError & { body?: unknown };
+      err.body = json;
+      throw err;
+    }
+    return json as T;
+  }
+
+  async register(username: string, password: string): Promise<Session> {
+    const out = await this.request<{ token: string; user: CloudUser }>('POST', '/api/v1/auth/register', { username, password });
+    return this.adopt(out.token, out.user);
+  }
+
+  async login(username: string, password: string): Promise<Session> {
+    const out = await this.request<{ token: string; user: CloudUser }>('POST', '/api/v1/auth/login', { username, password });
+    return this.adopt(out.token, out.user);
+  }
+
+  private adopt(token: string, user: CloudUser): Session {
+    this.token = token;
+    const s = { token, user };
+    saveSession(s);
+    this.onTokenChange(s);
+    return s;
+  }
+
+  async logout(): Promise<void> {
+    try { await this.request('POST', '/api/v1/auth/logout'); } catch { /* 网络失败也本地登出 */ }
+    this.token = null;
+    saveSession(null);
+    this.onTokenChange(null);
+  }
+
+  async me(): Promise<CloudUser | null> {
+    if (!this.token) return null;
+    try {
+      const out = await this.request<{ user: CloudUser }>('GET', '/api/v1/auth/me');
+      return out.user;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 拉取云存档；无存档返回 null。 */
+  async getProgress(): Promise<CloudProgress | null> {
+    if (!this.token) return null;
+    try {
+      return await this.request<CloudProgress>('GET', '/api/v1/progress');
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 推送本地进度；冲突（云端更新）时返回服务端版本，由调用方决定合并。
+   */
+  async putProgress(p: ProgressData, baseUpdatedAt?: string): Promise<{ ok: true; updatedAt: string } | { ok: false; server: CloudProgress }> {
+    if (!this.token) return { ok: false, server: { data: '', updatedAt: '' } };
+    try {
+      const out = await this.request<CloudProgress>('PUT', '/api/v1/progress', {
+        data: JSON.stringify(p),
+        baseUpdatedAt,
+      });
+      return { ok: true, updatedAt: out.updatedAt };
+    } catch (e) {
+      const conflict = (e as CloudError & { body?: { serverData?: CloudProgress } }).body?.serverData;
+      if (conflict) return { ok: false, server: conflict };
+      throw e;
+    }
+  }
+
+  /** 注销账号（服务端级联删除会话与进度）。 */
+  async deleteAccount(): Promise<void> {
+    await this.request('DELETE', '/api/v1/account');
+    this.token = null;
+    saveSession(null);
+    this.onTokenChange(null);
+  }
+}

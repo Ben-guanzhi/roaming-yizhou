@@ -1,0 +1,295 @@
+/* 漫游宜州 — UI 层样式（低多边形暖色 UI，无外部资源） */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body, #canvas-root {
+  width: 100%; height: 100%;
+  overflow: hidden;
+  background: #9ec9e8;
+  font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  color: #3a3226;
+  user-select: none;
+}
+
+#canvas-root {
+  position: fixed; inset: 0; z-index: 0; overflow: hidden;
+  background: #9ec9e8;
+}
+#canvas-root canvas { display: block; }
+/* ⚠️ #ui-root 铺满视口且层级高于画布：背景必须保持透明。
+   给它任何不透明底色都会把 WebGL 画面整幅盖住（症状=进场景后纯蓝屏）。 */
+#ui-root {
+  position: fixed; inset: 0; z-index: 1; pointer-events: none;
+  background: transparent;
+}
+#ui-root > * { pointer-events: auto; }
+
+.hidden { display: none !important; }
+
+/* ---------- 主菜单 ---------- */
+.menu {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 18px;
+  background: linear-gradient(180deg, rgba(158,201,232,.92) 0%, rgba(232,220,196,.96) 100%);
+  overflow-y: auto; padding: 24px;
+}
+.menu h1 {
+  font-size: 44px; letter-spacing: 6px; color: #5a4632;
+  text-shadow: 0 3px 0 #fff8, 0 6px 14px #0002;
+}
+.menu .subtitle { color: #7a6a52; letter-spacing: 2px; margin-top: -10px; }
+.scene-grid { display: flex; gap: 18px; flex-wrap: wrap; justify-content: center; }
+.scene-card {
+  width: 240px; border-radius: 14px; overflow: hidden; cursor: pointer;
+  background: #fff; box-shadow: 0 6px 18px #0002; border: 3px solid #fff;
+  transition: transform .12s ease, box-shadow .12s ease;
+}
+.scene-card:hover { transform: translateY(-4px); box-shadow: 0 12px 24px #0003; }
+.scene-card .thumb { height: 120px; }
+.scene-card .body { padding: 12px 14px; }
+.scene-card h3 { font-size: 19px; color: #4a3b28; margin-bottom: 4px; }
+.scene-card p { font-size: 12.5px; color: #8a7a62; line-height: 1.5; }
+.scene-card .tag {
+  display: inline-block; margin-top: 6px; font-size: 11px;
+  background: #f3e9d6; color: #9a7a4a; border-radius: 8px; padding: 2px 8px;
+}
+.menu .progress-summary {
+  margin: 14px 0 4px;
+  padding: 10px 14px;
+  background: rgba(255,255,255,.55);
+  border: 1px solid #d8cbb4;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.menu .progress-summary .ps-total { font-weight: bold; margin-bottom: 6px; }
+.menu .progress-summary .ps-line { opacity: .85; line-height: 1.6; }
+.menu .progress-summary .ps-line.done { color: #2e7d4f; }
+.menu .progress-summary .ps-hint { opacity: .55; font-size: 12px; margin-left: 6px; }
+.menu .controls {
+  background: #fff8; border-radius: 12px; padding: 10px 18px;
+  font-size: 13px; color: #6a5a44; line-height: 1.9;
+  box-shadow: 0 4px 12px #0002;
+}
+.menu .footer { display: flex; gap: 12px; }
+.menu button {
+  font: inherit; font-size: 14px; padding: 9px 18px; border-radius: 10px;
+  border: 2px solid #b89f78; background: #fff; color: #5a4632; cursor: pointer;
+}
+.menu button:hover { background: #f7efe0; }
+.menu button.primary { background: #c9a06a; border-color: #a8845a; color: #fff; }
+.menu button.danger { border-color: #c98a7a; color: #a05a4a; }
+
+/* ---------- HUD ---------- */
+#hud {
+  position: absolute; inset: 0; pointer-events: none;
+}
+.interact-prompt {
+  position: absolute; left: 50%; bottom: 16%;
+  transform: translateX(-50%);
+  background: #000000b8; color: #ffe9c4; font-size: 15px;
+  padding: 8px 16px; border-radius: 20px; pointer-events: none;
+  display: flex; align-items: center; gap: 8px;
+}
+.interact-prompt .key {
+  background: #ffe9c4; color: #5a4632; font-weight: bold;
+  border-radius: 6px; padding: 1px 8px; font-size: 13px;
+}
+.interact-btn {
+  position: absolute; right: 24px; bottom: 90px;
+  width: 68px; height: 68px; border-radius: 50%;
+  background: #00000099; color: #ffe9c4; font-size: 15px;
+  border: 2px solid #ffe9c466; cursor: pointer; display: none;
+}
+.quest-hud {
+  position: absolute; top: 14px; right: 14px;
+  max-width: 300px; background: #fff7; border-radius: 12px;
+  padding: 10px 14px; font-size: 13px; color: #4a3b28;
+  backdrop-filter: blur(2px);
+}
+.quest-hud .qtitle { font-weight: bold; margin-bottom: 3px; }
+.quest-hud .qline + .qline { margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(0,0,0,.15); }
+.quest-hud .qmore { margin-top: 4px; font-size: 11px; opacity: .55; }
+.quest-hud .qstep { opacity: .85; line-height: 1.5; }
+.quest-hud .qdone { color: #2e7d4f; }
+
+/* ---------- 加载界面 ---------- */
+#loading-overlay {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 14px; background: rgba(58,50,38,.88); color: #ffe9c4; font-size: 17px;
+  letter-spacing: 1px;
+}
+.spinner {
+  width: 42px; height: 42px; border-radius: 50%;
+  border: 4px solid #ffe9c433; border-top-color: #ffe9c4;
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- 对话框 ---------- */
+#dialog-overlay {
+  position: absolute; left: 50%; bottom: 8%;
+  transform: translateX(-50%);
+  width: min(92vw, 640px);
+  background: #fffdf7ee; border-radius: 14px; border: 3px solid #d9c8a8;
+  box-shadow: 0 10px 30px #0004; padding: 16px 20px;
+}
+#dialog-overlay .speaker { font-weight: bold; color: #8a5a4a; margin-bottom: 6px; font-size: 15px; }
+#dialog-overlay .text { font-size: 16px; line-height: 1.7; color: #4a3b28; }
+#dialog-overlay .options { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+#dialog-overlay .options button {
+  font: inherit; text-align: left; padding: 10px 14px; border-radius: 10px;
+  border: 2px solid #d9c8a8; background: #fff; cursor: pointer; font-size: 14.5px;
+}
+#dialog-overlay .options button:hover { background: #f7efe0; }
+#dialog-overlay .next-hint { margin-top: 10px; font-size: 12px; color: #a89a80; text-align: right; }
+
+/* ---------- 任务面板 / 暂停 / 通用弹窗 ---------- */
+.panel {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: #00000088;
+}
+.panel .card {
+  background: #fffdf7; border-radius: 16px; border: 3px solid #d9c8a8;
+  padding: 24px 28px; width: min(92vw, 520px);
+  box-shadow: 0 14px 40px #0005; display: flex; flex-direction: column; gap: 14px;
+}
+.panel .card h2 { color: #5a4632; font-size: 22px; letter-spacing: 2px; }
+.panel .card .row { display: flex; gap: 10px; flex-wrap: wrap; }
+.panel .card button {
+  font: inherit; font-size: 15px; padding: 9px 20px; border-radius: 10px;
+  border: 2px solid #b89f78; background: #fff; cursor: pointer; color: #5a4632;
+}
+.panel .card button.primary { background: #c9a06a; border-color: #a8845a; color: #fff; }
+.panel .card button.warn { border-color: #c98a7a; color: #a05a4a; }
+.quest-list { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.quest-list li {
+  background: #f7efe0; border-radius: 10px; padding: 8px 12px; font-size: 14px; color: #5a4a36;
+}
+.quest-list li.done { color: #2e7d4f; }
+.quest-list li .step { display: block; font-size: 12px; opacity: .75; margin-top: 2px; }
+
+/* ---------- 移动端摇杆 ---------- */
+.joystick {
+  position: absolute; left: 26px; bottom: 26px;
+  width: 110px; height: 110px; border-radius: 50%;
+  background: #00000033; border: 2px solid #ffffff55;
+  display: none; touch-action: none;
+}
+.joystick .knob {
+  position: absolute; left: 50%; top: 50%; width: 48px; height: 48px;
+  margin: -24px 0 0 -24px; border-radius: 50%;
+  background: #ffffffaa; border: 2px solid #fff;
+}
+body.touch .joystick { display: block; }
+
+/* ---------- 拍照模式 ---------- */
+#photo-hint {
+  position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+  background: #000000aa; color: #ffe9c4; font-size: 13px;
+  padding: 6px 14px; border-radius: 16px;
+}
+
+.webgl-error {
+  position: fixed; inset: 0; background: #3a3226; color: #ffe9c4;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; padding: 40px; text-align: center; z-index: 99;
+}
+.webgl-error h2 { font-size: 24px; }
+.webgl-error p { max-width: 460px; line-height: 1.7; opacity: .85; }
+
+@media (max-width: 720px) {
+  .menu h1 { font-size: 32px; }
+  .scene-card { width: 84vw; max-width: 320px; }
+  .menu .controls { font-size: 12px; }
+  .quest-hud { max-width: 62vw; font-size: 12px; }
+}
+/* ---------- 民俗小游戏覆盖层 ---------- */
+.folkgame {
+  position: absolute; inset: 0; z-index: 40;
+  display: flex; align-items: center; justify-content: center;
+  background: #000000aa;
+}
+.fg-card {
+  background: #fff8ec; border-radius: 16px; padding: 22px 28px;
+  width: min(420px, 86vw); text-align: center;
+  box-shadow: 0 12px 40px #0007;
+}
+.fg-card h2 { color: #5a4632; font-size: 19px; margin: 0 0 14px; }
+.fg-lane {
+  position: relative; height: 90px; background: #eadfc8;
+  border-radius: 10px; overflow: hidden; margin-bottom: 12px;
+}
+.fg-marker {
+  position: absolute; top: 0; width: 10px; height: 100%;
+  background: #d05a3a88; border-left: 2px dashed #d05a3a;
+}
+.fg-basket {
+  position: absolute; bottom: 0; width: 34px; height: 26px;
+  background: #8a6438; border-radius: 4px 4px 10px 10px;
+}
+.fg-ball {
+  position: absolute; top: 0; width: 14px; height: 14px;
+  margin-left: -7px; border-radius: 50%; background: #d05a3a;
+}
+.fg-seq { display: flex; gap: 10px; justify-content: center; align-items: center; height: 100%; }
+.fg-key {
+  width: 46px; height: 46px; display: flex; align-items: center; justify-content: center;
+  background: #c9b48a; color: #4a3b28; font-weight: bold; font-size: 18px;
+  border-radius: 8px; border-bottom: 4px solid #a8895e;
+}
+/* 织锦：织机纹样带（菱形织格依序点亮） */
+.fg-loom {
+  display: flex; gap: 18px; justify-content: center; align-items: center;
+  height: 100%; padding: 10px 0;
+}
+.fg-diamond {
+  width: 26px; height: 26px;
+  transform: rotate(45deg);
+  border: 2px dashed #b8a888;
+  border-radius: 4px;
+  background: transparent;
+  transition: background .15s, border-color .15s, box-shadow .15s, transform .15s;
+}
+.fg-diamond.lit {
+  background: var(--c);
+  border-color: var(--c);
+  box-shadow: 0 0 12px var(--c);
+  transform: rotate(45deg) scale(1.3);
+}
+.fg-diamond.woven {
+  background: var(--c);
+  border: 2px solid var(--c);
+  transform: rotate(45deg) scale(1.08);
+}
+.fg-diamond.wrong { border-color: #c94a3a; background: rgba(201,74,58,.35); }
+.fg-status { min-height: 22px; color: #7a6248; font-size: 14px; margin-bottom: 12px; }
+.fg-btns { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.fg-big {
+  min-width: 56px; min-height: 52px; font-size: 16px; padding: 10px 18px;
+}
+.fg-big:active { transform: translateY(2px); }
+
+/* ---------- 账号面板 ---------- */
+#account-panel .card { width: min(360px, 92vw); }
+.acc-tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+.acc-tab {
+  flex: 1; padding: 8px; border-radius: 8px; border: 2px solid #c9b48a;
+  background: #fff; color: #5a4632; cursor: pointer; font-size: 14px;
+}
+.acc-tab.active { background: #c9a06a; border-color: #a8845a; color: #fff; font-weight: bold; }
+.acc-field { display: block; font-size: 13px; color: #7a6248; margin-bottom: 12px; }
+.acc-field input {
+  display: block; width: 100%; margin-top: 4px; padding: 8px 10px;
+  border: 2px solid #c9b48a; border-radius: 8px; font-size: 15px; background: #fffdf6;
+}
+.acc-field input:focus { outline: none; border-color: #a8845a; }
+.acc-msg { min-height: 20px; color: #a05a4a; font-size: 13px; margin: 6px 0; }
+.acc-who { font-size: 15px; margin-bottom: 6px; }
+.acc-sub { font-size: 13px; color: #7a6248; margin-bottom: 12px; }
+.acc-actions { display: flex; flex-direction: column; gap: 8px; }
+.acc-actions button { padding: 10px; border-radius: 8px; border: 2px solid #c9b48a; background: #fff; color: #5a4632; cursor: pointer; font-size: 14px; }
+.acc-actions button.primary { background: #c9a06a; border-color: #a8845a; color: #fff; }
+.acc-actions button.danger { border-color: #c98a7a; color: #a05a4a; }
+.acc-actions button:disabled { opacity: .55; cursor: default; }

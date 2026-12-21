@@ -1,1 +1,7 @@
+node_modules
+dist
+server/data
 server/**/data
+.scratch
+*.log
+.DS_Store

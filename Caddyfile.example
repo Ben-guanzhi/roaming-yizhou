@@ -1,0 +1,6 @@
+# Caddy 反向代理：自动 HTTPS，把域名流量转到容器内的服务。
+# 用法：把 your-domain.com 换成你的域名，与 docker-compose 同机部署。
+your-domain.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8080
+}

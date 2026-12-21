@@ -1,0 +1,18 @@
+services:
+  app:
+    build: .
+    image: roaming-yizhou:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # 同源部署：前端由本服务托管，CORS 留空
+      CORS_ORIGINS: ""
+      DB_PATH: /data/roaming.db
+      TOKEN_TTL_HOURS: "720"
+      MIN_PASSWORD_LEN: "6"
+    volumes:
+      - roaming-data:/data
+
+volumes:
+  roaming-data:
