@@ -6,6 +6,9 @@ import type { ProgressData } from './persistence';
 
 const SESSION_KEY = 'roaming-yizhou/account/v1';
 
+/** 网络不可达（离线/后端未启动）时的统一提示，替代浏览器原始的 "Failed to fetch"。 */
+const NETWORK_ERROR = '无法连接到云存档服务，请检查网络或后端状态后重试。';
+
 export interface CloudUser {
   id: number;
   username: string;
@@ -95,19 +98,27 @@ export class CloudClient {
   }
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await fetch(`${this.base}${path}`, {
-      method,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    let res: Response;
+    try {
+      res = await fetch(`${this.base}${path}`, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch {
+      // fetch 网络层失败（离线/后端未启动）：抛出可读文案，供面板提示
+      throw new CloudError(NETWORK_ERROR);
+    }
     const text = await res.text();
     let json: unknown = null;
     try { json = text ? JSON.parse(text) : null; } catch { json = null; }
     if (!res.ok) {
-      const msg = (json as { error?: string } | null)?.error ?? `请求失败（${res.status}）`;
+      const msg = json && typeof json === 'object' && 'error' in json && typeof json.error === 'string'
+        ? json.error
+        : `请求失败（${res.status}）`;
       const err = new CloudError(msg) as CloudError & { body?: unknown };
       err.body = json;
       throw err;
@@ -150,7 +161,7 @@ export class CloudClient {
     }
   }
 
-  /** 拉取云存档；无存档返回 null。 */
+  /** 拉取云存档；无存档或网络不可达返回 null。 */
   async getProgress(): Promise<CloudProgress | null> {
     if (!this.token) return null;
     try {

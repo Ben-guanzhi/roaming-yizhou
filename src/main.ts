@@ -212,6 +212,9 @@ class Game {
       },
     });
 
+    // 刷新/新设备打开且已有会话时，自动拉取云端并与本地合并
+    void this.pullCloud().catch(() => {});
+
     window.addEventListener('resize', () => this.onResize());
     this.onResize();
     if ('ontouchstart' in window) document.body.classList.add('touch');
@@ -412,17 +415,32 @@ class Game {
     }
   }
 
-  /** 拉取云端进度并与本地合并（并集策略，跨设备不丢进度）。 */
+  /** 拉取云端进度并与本地合并（并集策略，跨设备不丢进度），再把并集写回云端。 */
   private async pullCloud(): Promise<void> {
     const cp = await this.cloud.getProgress();
     if (!cp || !cp.data) return;
     try {
       const remote = JSON.parse(cp.data) as ProgressData;
       this.progress = mergeProgress(this.progress, remote);
-      this.lastCloudVersion = cp.version;
       saveProgress(this.progress);
+      this.lastCloudVersion = cp.version;
       this.applySettings();
       this.menu.syncState(this.progress, this.cloud.session);
+      // 合并结果回写云端：另一设备的独有进度不应只留在本地
+      await this.cloud.putProgress(this.progress, this.lastCloudVersion).then((res) => {
+        if (res.ok) {
+          this.lastCloudVersion = res.version;
+          return;
+        }
+        // 云端在拉取后又被其他设备更新：再合并一次，写回本地，不再递归回写
+        if (!res.server.data) return;
+        const server = JSON.parse(res.server.data) as ProgressData;
+        this.progress = mergeProgress(this.progress, server);
+        saveProgress(this.progress);
+        this.lastCloudVersion = res.server.version;
+        this.applySettings();
+        this.menu.syncState(this.progress, this.cloud.session);
+      }).catch(() => { /* 回写失败：本地已合并，下次 persist 再推 */ });
     } catch {
       /* 云存档损坏则忽略，保留本地 */
     }
@@ -453,6 +471,18 @@ class Game {
         saveProgress(this.progress);
         this.applySettings();
         this.menu.syncState(this.progress, this.cloud.session);
+        // 把合并后的并集再推回云端，避免跨设备合并结果只留在本地
+        this.cloud.putProgress(this.progress, this.lastCloudVersion).then((res2) => {
+          if (res2.ok) { this.lastCloudVersion = res2.version; }
+          else if (res2.server.data) {
+            const server2 = JSON.parse(res2.server.data) as ProgressData;
+            this.progress = mergeProgress(this.progress, server2);
+            saveProgress(this.progress);
+            this.lastCloudVersion = res2.server.version;
+            this.applySettings();
+            this.menu.syncState(this.progress, this.cloud.session);
+          }
+        }).catch(() => {});
       } catch {
         /* ignore */
       }

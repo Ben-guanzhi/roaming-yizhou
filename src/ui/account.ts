@@ -1,6 +1,9 @@
 /**
  * 账号面板：登录 / 注册 / 账号信息（登出、同步、注销）。
  * 云存档行为由 main 注入（hooks），本面板只管表现与输入。
+ *
+ * 反馈统一走 run 的 onError：run 在 setBusy(false) 重绘之后才回调，
+ * 所以错误/提示文本写入此时不会被 busy 重绘的 innerHTML 覆盖。
  */
 import type { CloudUser } from '../core/cloud';
 
@@ -90,11 +93,13 @@ export class AccountPanel {
     submit.addEventListener('click', () => {
       const username = (this.body.querySelector('#acc-username') as HTMLInputElement).value.trim();
       const password = (this.body.querySelector('#acc-password') as HTMLInputElement).value;
-      const msg = this.body.querySelector('#acc-msg')!;
       this.run(async () => {
         const err = await this.hooks.onLogin(username, password, mode);
-        msg.textContent = err ?? '';
-        if (!err) this.close();
+        if (err) throw new Error(err); // 交给 onError 在重绘后写回，避免被 busy 重绘覆盖
+        this.close();
+      }, (e) => {
+        const msg = this.body.querySelector('#acc-msg');
+        if (msg) msg.textContent = (e as Error).message;
       });
     });
   }
@@ -112,8 +117,12 @@ export class AccountPanel {
       </div>
     `;
     this.body.querySelector('#acc-sync')?.addEventListener('click', () => {
-      const msg = this.body.querySelector('#acc-msg')!;
-      this.run(async () => { msg.textContent = await this.hooks.onSync(); });
+      this.run(async () => {
+        throw new Error(await this.hooks.onSync()); // 同步结果当提示走同一通道
+      }, (e) => {
+        const msg = this.body.querySelector('#acc-msg');
+        if (msg) msg.textContent = (e as Error).message;
+      });
     });
     this.body.querySelector('#acc-logout')?.addEventListener('click', () => {
       this.run(async () => { await this.hooks.onLogout(); this.user = null; this.render(); });
