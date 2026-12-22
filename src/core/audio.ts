@@ -1,10 +1,24 @@
 /**
+ * 共享 AudioContext（AudioFX 与 AmbientMusic 复用同一实例，避免多上下文开销）。
+ * 首次用户交互后由 unlock/ensureCtx 创建并 resume（浏览器自动播放策略）。
+ */
+let sharedCtx: AudioContext | null = null;
+function sharedAudioCtx(): AudioContext | null {
+  if (!sharedCtx) {
+    const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return null;
+    sharedCtx = new AC();
+  }
+  if (sharedCtx.state === 'suspended') void sharedCtx.resume();
+  return sharedCtx;
+}
+
+/**
  * WebAudio 合成音效：无外部音频文件，全部由振荡器实时合成，
  * 避免版权问题（需求：不使用受保护的音乐）。
  * 音效类型可扩展，统一由进度里的 soundOn 控制。
  */
 export class AudioFX {
-  private ctx: AudioContext | null = null;
   private enabled = true;
 
   setEnabled(on: boolean): void {
@@ -22,13 +36,7 @@ export class AudioFX {
 
   private ensureCtx(): AudioContext | null {
     if (!this.enabled) return null;
-    if (!this.ctx) {
-      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AC) return null;
-      this.ctx = new AC();
-    }
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
-    return this.ctx;
+    return sharedAudioCtx();
   }
 
   /** 单音：type 波形、freq 频率、dur 秒、延迟秒、增益。 */
@@ -94,7 +102,6 @@ const PENTATONIC = [523, 587, 659, 784, 880]; // C D E G A 五声
 const PENTATONIC_LOW = [392, 440, 523, 587, 659];
 
 export class AmbientMusic {
-  private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private drone: { osc: OscillatorNode; gain: GainNode } | null = null;
   private noise: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
@@ -123,21 +130,19 @@ export class AmbientMusic {
 
   private ensureCtx(): AudioContext | null {
     if (!this.enabled) return null;
-    if (!this.ctx) {
-      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AC) return null;
-      this.ctx = new AC();
-      this.master = this.ctx.createGain();
+    const ctx = sharedAudioCtx();
+    if (!ctx) return null;
+    if (!this.master) {
+      this.master = ctx.createGain();
       this.master.gain.value = 0.5;
-      this.master.connect(this.ctx.destination);
+      this.master.connect(ctx.destination);
       // 1 秒白噪声缓冲（流水底噪复用）
-      const buf = this.ctx.createBuffer(1, this.ctx.sampleRate, this.ctx.sampleRate);
+      const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
       const d = buf.getChannelData(0);
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       this.noiseBuf = buf;
     }
-    if (this.ctx.state === 'suspended') void this.ctx.resume();
-    return this.ctx;
+    return ctx;
   }
 
   private ensureRunning(): void {
@@ -178,7 +183,7 @@ export class AmbientMusic {
   }
 
   private schedule(): void {
-    const ctx = this.ctx;
+    const ctx = sharedAudioCtx();
     if (!ctx || !this.master || !this.profile) return;
     if (ctx.state !== 'running') return; // 未解锁前不排音
     const lookahead = 0.7;
@@ -192,7 +197,7 @@ export class AmbientMusic {
 
   /** 单步：三种场景各一套合成节奏（五声音阶随机/循环，避免版权旋律）。 */
   private playStep(profile: AmbientProfile, t: number): void {
-    const ctx = this.ctx!;
+    const ctx = sharedAudioCtx()!;
     const master = this.master!;
     const note = (type: OscillatorType, freq: number, dur: number, gain: number, delay = 0, dest?: AudioNode) => {
       const t0 = t + delay;

@@ -103,7 +103,7 @@ export class SipailouScene extends SceneBase {
       { x: S, y: 0.4, z: -S, sx: 3, sy: 0.8, sz: 3, color: C.pavilionStone },
       { x: -S, y: 0.4, z: S, sx: 3, sy: 0.8, sz: 3, color: C.pavilionStone },
       { x: S, y: 0.4, z: S, sx: 3, sy: 0.8, sz: 3, color: C.pavilionStone },
-      // 四面墙：门洞宽 4（居中），两侧各留 5 段墙
+      // 四面墙：门洞宽 7（居中，墙段 sz=9 各占一侧），两侧各留 5 段墙
       { x: -S, y: 3, z: -(S - 1.5), sx: 1.2, sy: 5, sz: 9, color: C.wallStone },
       { x: S, y: 3, z: -(S - 1.5), sx: 1.2, sy: 5, sz: 9, color: C.wallStone },
       { x: -S, y: 3, z: S - 1.5, sx: 1.2, sy: 5, sz: 9, color: C.wallStone },
@@ -151,7 +151,7 @@ export class SipailouScene extends SceneBase {
     this.registerGeo(roof);
     this.scene.add(meshFromMerged(roof));
 
-    // 四向匾额（合并在一块几何体内）
+    // 四向匾额（合并在一块几何体内）+ 悬挑托架（连接匾额与斗拱层，消灭悬空）
     const plaques = buildMergedBoxGeometry([
       { x: 0, y: 5.35, z: S + 0.08, sx: 3.2, sy: 0.7, sz: 0.12, color: C.sign },
       { x: 0, y: 5.35, z: -(S + 0.08), sx: 3.2, sy: 0.7, sz: 0.12, color: C.sign },
@@ -161,6 +161,15 @@ export class SipailouScene extends SceneBase {
       { x: 0, y: 5.8, z: -(S + 0.1), sx: 3.4, sy: 0.12, sz: 0.14, color: C.red },
       { x: S + 0.1, y: 5.8, z: 0, sx: 0.14, sy: 0.12, sz: 3.4, color: C.red },
       { x: -(S + 0.1), y: 5.8, z: 0, sx: 0.14, sy: 0.12, sz: 3.4, color: C.red },
+      // 托架：匾额顶（5.7）→ 斗拱层底（6.15）
+      { x: -1.2, y: 5.9, z: S + 0.08, sx: 0.2, sy: 0.5, sz: 0.14, color: C.woodDark },
+      { x: 1.2, y: 5.9, z: S + 0.08, sx: 0.2, sy: 0.5, sz: 0.14, color: C.woodDark },
+      { x: -1.2, y: 5.9, z: -(S + 0.08), sx: 0.2, sy: 0.5, sz: 0.14, color: C.woodDark },
+      { x: 1.2, y: 5.9, z: -(S + 0.08), sx: 0.2, sy: 0.5, sz: 0.14, color: C.woodDark },
+      { x: S + 0.08, y: 5.9, z: -1.2, sx: 0.14, sy: 0.5, sz: 0.2, color: C.woodDark },
+      { x: S + 0.08, y: 5.9, z: 1.2, sx: 0.14, sy: 0.5, sz: 0.2, color: C.woodDark },
+      { x: -(S + 0.08), y: 5.9, z: -1.2, sx: 0.14, sy: 0.5, sz: 0.2, color: C.woodDark },
+      { x: -(S + 0.08), y: 5.9, z: 1.2, sx: 0.14, sy: 0.5, sz: 0.2, color: C.woodDark },
     ]);
     this.registerGeo(plaques);
     this.scene.add(meshFromMerged(plaques));

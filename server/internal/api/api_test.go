@@ -3,9 +3,12 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -211,5 +214,132 @@ func TestRateLimiter(t *testing.T) {
 	}
 	if !rl.allow("5.6.7.8") {
 		t.Fatal("不同 IP 不受影响")
+	}
+}
+
+// ---- 静态托管 / CORS / 路径穿越 / 过期令牌 ----
+
+// newStaticServer 组装带静态目录的服务（验证 HandleStatic 路径）。
+func newStaticServer(t *testing.T) (*httptest.Server, string) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "static.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>SPA</html>"), 0o644); err != nil {
+		t.Fatalf("write index: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "app.js"), []byte("console.log(1)"), 0o644); err != nil {
+		t.Fatalf("write app.js: %v", err)
+	}
+	s := New(config.Config{CORSOrigins: []string{"http://localhost:5173"}, TokenTTL: time.Hour, MinPasswordLen: 6}, st)
+	s.HandleStatic(dir)
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	return ts, dir
+}
+
+// 回归：静态托管存在的文件直接返回，未知路径回退 index.html（SPA 前端路由）。
+func TestStaticServingAndFallback(t *testing.T) {
+	ts, _ := newStaticServer(t)
+	res, err := ts.Client().Get(ts.URL + "/app.js")
+	if err != nil {
+		t.Fatalf("get app.js: %v", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("app.js 应 200，得到 %d", res.StatusCode)
+	}
+	body, _ := io.ReadAll(res.Body)
+	if !strings.Contains(string(body), "console.log(1)") {
+		t.Fatalf("app.js 内容错误: %q", body)
+	}
+	// 未知路径回退 index.html
+	res2, err := ts.Client().Get(ts.URL + "/some/spa/route")
+	if err != nil {
+		t.Fatalf("get spa route: %v", err)
+	}
+	defer res2.Body.Close()
+	body2, _ := io.ReadAll(res2.Body)
+	if !strings.Contains(string(body2), "SPA") {
+		t.Fatalf("SPA 回退应返回 index.html，得到 %q", body2)
+	}
+}
+
+// 回归：`..` 路径穿越不得读出静态目录之外的文件（Clean 折叠 + 前缀校验）。
+func TestStaticPathTraversal(t *testing.T) {
+	ts, dir := newStaticServer(t)
+	// 在静态目录外写一个秘密文件
+	secret := filepath.Join(filepath.Dir(dir), "secret.txt")
+	if err := os.WriteFile(secret, []byte("TOP-SECRET"), 0o600); err != nil {
+		t.Fatalf("write secret: %v", err)
+	}
+	for _, p := range []string{"/../secret.txt", "/..%2Fsecret.txt", "/assets/../../secret.txt"} {
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+p, nil)
+		res, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatalf("get %s: %v", p, err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if strings.Contains(string(body), "TOP-SECRET") {
+			t.Fatalf("路径穿越泄露秘密文件: %s → %q", p, body)
+		}
+	}
+}
+
+// 回归：CORS 白名单命中时回显 Origin 与允许方法；未命中时不回 CORS 头。
+func TestCORSHeaders(t *testing.T) {
+	ts, _ := newStaticServer(t)
+	// 命中白名单
+	req, _ := http.NewRequest(http.MethodOptions, ts.URL+"/api/v1/health", nil)
+	req.Header.Set("Origin", "http://localhost:5173")
+	res, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatalf("preflight: %v", err)
+	}
+	defer res.Body.Close()
+	if got := res.Header.Get("Access-Control-Allow-Origin"); got != "http://localhost:5173" {
+		t.Fatalf("CORS Origin 应回显，得到 %q", got)
+	}
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("OPTIONS 预检应 204，得到 %d", res.StatusCode)
+	}
+	// 未命中白名单：不回 CORS 头
+	req2, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/health", nil)
+	req2.Header.Set("Origin", "http://evil.example")
+	res2, err := ts.Client().Do(req2)
+	if err != nil {
+		t.Fatalf("health: %v", err)
+	}
+	defer res2.Body.Close()
+	if got := res2.Header.Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("非白名单 Origin 不应回 CORS 头，得到 %q", got)
+	}
+}
+
+// 回归：过期令牌在 API 层返回 401（store 层 TestSessionExpiry 已覆盖，此处验证 HTTP 链路）。
+func TestExpiredTokenAPI(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "expired.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	u, err := st.CreateUser("过期客", "h")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	plain, err := st.CreateSession(u.ID, -time.Hour) // 已过期
+	if err != nil || plain == "" {
+		t.Fatalf("CreateSession: %v %q", err, plain)
+	}
+	s := New(config.Config{CORSOrigins: []string{"http://localhost:5173"}, TokenTTL: time.Hour, MinPasswordLen: 6}, st)
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	res, _ := do(t, ts, http.MethodGet, "/api/v1/progress", plain, nil)
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("过期令牌应 401，得到 %d", res.StatusCode)
 	}
 }

@@ -79,14 +79,26 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 // HandleStatic 托管前端 SPA（须在 Handler 首次使用前调用）。
 // 存在的文件直接返回；否则回退 index.html（前端路由）。
+// 路径在 join 前做 Clean + 前缀校验，杜绝 `..` 穿越到静态目录之外。
 func (s *Server) HandleStatic(dir string) {
 	if dir == "" {
 		return
 	}
-	fs := http.FileServer(http.Dir(dir))
-	index := filepath.Join(dir, "index.html")
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		root = filepath.Clean(dir)
+	}
+	fs := http.FileServer(http.Dir(root))
+	index := filepath.Join(root, "index.html")
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		p := filepath.Join(dir, filepath.Clean("/"+r.URL.Path))
+		cleaned := filepath.Clean("/" + r.URL.Path) // 去前导 /、折叠 .. 与 .
+		p := filepath.Join(root, cleaned)
+		// 防穿越：join 结果必须仍在 root 内（`..` 被 Clean 折叠后不会越界，此处双保险）
+		if !strings.HasPrefix(p, root+string(filepath.Separator)) && p != root {
+			w.Header().Set("Cache-Control", "no-cache")
+			http.ServeFile(w, r, index)
+			return
+		}
 		if st, err := os.Stat(p); err != nil || st.IsDir() {
 			w.Header().Set("Cache-Control", "no-cache")
 			http.ServeFile(w, r, index)

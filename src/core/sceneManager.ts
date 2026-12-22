@@ -36,8 +36,6 @@ export interface LoadingOptions {
   overlay: HTMLElement | null;
   /** 加载文案回调 */
   text: (s: string) => void;
-  /** 场景间清理阶段的耗时模拟，用于演示加载界面（真实场景为同步构建） */
-  transitionMs?: number;
 }
 
 export class SceneManager {
@@ -61,10 +59,6 @@ export class SceneManager {
   /** 当前场景模块（含交互表等）；渲染用 scene，交互/载具用 module。 */
   get module(): SceneModule | null {
     return this.current;
-  }
-
-  get camera3(): THREE.PerspectiveCamera {
-    return this.camera;
   }
 
   get playing(): boolean {

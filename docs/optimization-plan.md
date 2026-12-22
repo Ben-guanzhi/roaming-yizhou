@@ -140,11 +140,26 @@
 
 **验收（已实测）**：前端 `tsc --noEmit` 零错误 + 13 文件 / 91 用例全绿（新增 4 项 dispose 零残留回归）；构建体积 573 KB → 575.5 KB（gzip 153→155 KB，+0.4%，架构收益远大于体积）；新增 dispose 零残留测试钉死「切场景零残留」。
 
-### 阶段 4：P3 清理 + 测试补强（持续）
+### 阶段 4：P3 清理 + 测试补强（持续）✅ 已完成（2026-12-22）
 
-- 第 1 节 P3 清单逐项（多数 10 分钟内）
-- 测试补强优先级：场景 dispose 资源归零 > 模态状态机 > 服务端 CORS/静态托管/路径穿越 > 输入守卫
-- 文化合规：`docs/cultural-review.md` 流程已建立，补一条——文化顾问替换文本后必须过 `questPanel` 的 DOM API 化（P1-11 完成前替换有注入面）
+**P3 清理**：
+- huaiyuan 灯笼 InstancedMesh count 12→8（消灭 4 个空实例）✅
+- 水面纹理 offset 取模回绕（`tickWaterFlow` 防长时游玩浮点精度下降）✅
+- 死代码清理：`camera3` 重复 getter、`transitionMs` 无实现字段、`C.sky` 未用（`collidersOf`/`splitEnv` 此前已不存在）✅
+- AudioContext 共享：`AudioFX` 与 `AmbientMusic` 复用同一 `sharedAudioCtx()`（消灭双上下文开销）✅
+- 牌楼门洞注释修正（墙段 sz=9 → 门洞宽 7 非 4）+ 匾额悬挑托架（消灭悬空）✅
+- 石阶/蒸笼悬浮为观感项，未动（非缺陷）；世界边界碰撞按原计划「靠雾遮蔽，可接受」不加
+
+**测试补强**：
+- 场景 dispose 资源归零：4 项回归（阶段 3 已落地）✅
+- 模态状态机 + 输入守卫：`tests/modal-input.test.ts` 5 项（阶段 1 已落地）✅
+- 服务端会话过期：store 层 `TestSessionExpiry` + API 层 `TestExpiredTokenAPI`（401）✅
+- 服务端 CORS/静态托管/路径穿越：`TestCORSHeaders`、`TestStaticServingAndFallback`、`TestStaticPathTraversal`（`..` 穿越不泄露静态目录外文件）✅
+- `HandleStatic` 加固：join 前 `filepath.Clean` + 前缀校验（双保险防穿越）✅
+
+**文化合规**：`docs/cultural-review.md` 补第 5 条——questPanel 已 DOM API 化（P1-11），替换文案无注入面；新增展示组件须沿用 DOM API。
+
+**验收（已实测）**：前端 `tsc --noEmit` 零错误 + 13 文件 / 91 用例全绿；服务端 `go build` + `go vet` + `go test ./...` 全绿（新增 4 项 API 回归）。
 
 ---
 

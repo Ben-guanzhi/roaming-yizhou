@@ -51,3 +51,5 @@
 2. 只改对应字符串与参数（第二节～第四节），不改动判定逻辑与引擎。
 3. 替换后跑门禁：`npm test`（结构测试护航）→ `npm run build`。
 4. 走查人工确认（见 `MANUAL_CHECKLIST.md`）。
+5. 任务面板文案（`src/ui/questPanel.ts`）已全面 DOM API 化（P1-11），不再用 `innerHTML` 插值——
+   替换任务文案无注入面；若后续新增展示组件，仍须沿用 DOM API 而非 `innerHTML`。

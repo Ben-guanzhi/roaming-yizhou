@@ -17,7 +17,7 @@ import { makeInteractStrategy, stageDialogId } from '../interactions/strategies'
 const C = {
   stall: 0xb8734a, stall2: 0xa85a3a, roof: 0x8a4a32, canopy: 0xd05a3a,
   stageWood: 0x8a5a3a, stageRoof: 0x9a3a2a, ground: GROUND_WARM,
-  lantern: 0xe8a04a, flag: 0xd05a3a, stone: 0x9a9184, sky: FOG_SKY,
+  lantern: 0xe8a04a, flag: 0xd05a3a, stone: 0x9a9184,
 };
 
 /** 环形市集摊位参数（角度、半径固定，构建期一次成型）。 */

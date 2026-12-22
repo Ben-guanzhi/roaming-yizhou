@@ -99,10 +99,11 @@ export function waterMaterial(color: number): THREE.MeshLambertMaterial {
   return m;
 }
 
-/** 水面流动推进：所有水面材质纹理同步偏移（下游方向）。 */
+/** 水面流动推进：所有水面材质纹理同步偏移（下游方向）。offset.y 取模回绕，防长时游玩浮点精度下降。 */
 export function tickWaterFlow(dt: number): void {
   for (const m of waterMaterialCache.values()) {
-    m.map!.offset.y -= dt * 0.06;
+    // 纹理 repeat.y=1 时 offset 周期性等效，取模 [-1, 0) 防无限递减
+    m.map!.offset.y = ((m.map!.offset.y - dt * 0.06) % 1 + 1) % 1 - 1;
   }
 }
 

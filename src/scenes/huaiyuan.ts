@@ -178,7 +178,7 @@ export class HuaiyuanScene extends SceneBase {
     this.registerInstanced(cols);
 
     // 暖黄灯笼（InstancedMesh）
-    const lanterns = new THREE.InstancedMesh(GEO.sphereGeo, sharedMaterial(`huaiyuan-lantern-${C.lantern}`, C.lantern), 12);
+    const lanterns = new THREE.InstancedMesh(GEO.sphereGeo, sharedMaterial(`huaiyuan-lantern-${C.lantern}`, C.lantern), 8);
     idx = 0;
     for (const z of [-26, -10, 6, 22]) {
       for (const x of [-3.6, 3.6]) {
