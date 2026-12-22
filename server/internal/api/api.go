@@ -3,6 +3,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -21,10 +22,11 @@ type Server struct {
 	st  *store.Store
 	mux *http.ServeMux
 	rl  *rateLimiter
+	prl *rateLimiter
 }
 
 func New(cfg config.Config, st *store.Store) *Server {
-	s := &Server{cfg: cfg, st: st, mux: http.NewServeMux(), rl: newRateLimiter(10, time.Minute)}
+	s := &Server{cfg: cfg, st: st, mux: http.NewServeMux(), rl: newRateLimiter(10, time.Minute), prl: newRateLimiter(120, time.Minute)}
 	s.routes()
 	return s
 }
@@ -67,7 +69,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	s.mux.HandleFunc("GET /api/v1/auth/me", s.handleMe)
 	s.mux.HandleFunc("GET /api/v1/progress", s.authed(s.handleGetProgress))
-	s.mux.HandleFunc("PUT /api/v1/progress", s.authed(s.handlePutProgress))
+	s.mux.HandleFunc("PUT /api/v1/progress", s.authed(s.limitedPut(s.handlePutProgress)))
 	s.mux.HandleFunc("DELETE /api/v1/account", s.authed(s.handleDeleteAccount))
 }
 
@@ -98,11 +100,23 @@ func (s *Server) HandleStatic(dir string) {
 
 func (s *Server) limit(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.rl.allow(clientIP(r)) {
+		if !s.rl.allow(s.clientIP(r)) {
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "请求过于频繁，请稍后再试"})
 			return
 		}
 		next(w, r)
+	}
+}
+
+// limitedPut：存档写入限速器（按用户令牌前缀，120 次/分钟；正常游玩每秒至多 1 次自动保存也远够）。
+func (s *Server) limitedPut(next func(http.ResponseWriter, *http.Request, *store.User)) func(http.ResponseWriter, *http.Request, *store.User) {
+	return func(w http.ResponseWriter, r *http.Request, u *store.User) {
+		// 按用户 ID 限速（authed 已验证令牌有效，u.ID 可信）
+		if !s.prl.allow(fmt.Sprintf("u:%d", u.ID)) {
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "保存过于频繁，请稍后再试"})
+			return
+		}
+		next(w, r, u)
 	}
 }
 
@@ -131,12 +145,39 @@ func bearerToken(r *http.Request) string {
 	return ""
 }
 
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+// clientIP：限流键。仅当直连方是可信代理（TRUSTED_PROXIES）时才采信 XFF；
+// 取最左「非私有」IP（Caddy 会把真实客户端 IP 前置，直连伪造的私有 IP 被跳过）。
+// 不可信直连一律用 RemoteAddr，防伪造 XFF 绕过限流。
+func (s *Server) clientIP(r *http.Request) string {
+	peer, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		peer = r.RemoteAddr
 	}
-	return host
+	peerIP := net.ParseIP(peer)
+	if peerIP == nil {
+		return peer
+	}
+	if s.trustedProxy(peerIP) {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			for _, part := range strings.Split(xff, ",") {
+				ip := net.ParseIP(strings.TrimSpace(part))
+				if ip == nil || ip.IsPrivate() || ip.IsLoopback() {
+					continue
+				}
+				return ip.String()
+			}
+		}
+	}
+	return peer
+}
+
+func (s *Server) trustedProxy(peerIP net.IP) bool {
+	for _, n := range s.cfg.TrustedProxies {
+		if n.Contains(peerIP) {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- 辅助 ----

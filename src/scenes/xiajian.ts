@@ -99,6 +99,56 @@ export function riverColliders(): Array<{ cx: number; cz: number; hx: number; hz
   return out;
 }
 
+/** 玩家碰撞半径（与 player.ts 的 PLAYER_RADIUS 一致；碰撞判定同款）。 */
+const PLAYER_RADIUS = 0.45;
+
+/** 场景内固定结构碰撞盒（寨子 + 对歌台后墙）：竹林/离筏需避开。 */
+const STRUCTURE_BOXES: Array<{ cx: number; cz: number; hx: number; hz: number }> = [
+  { cx: -12.5, cz: 14.5, hx: 4.5, hz: 2.5 }, // 流河寨外圈
+  { cx: 13, cz: -0.6, hx: 2.6, hz: 0.6 },   // 对歌台后墙
+];
+
+/**
+ * 离筏上岸点：沿筏位置法线向外找第一个不落入任何碰撞体（水域/建筑）的位置。
+ * 固定外推 5.0 在急弯处可能落进相邻河段水盒（轴分离解算对「起点已在盒内」永久判碰 → 锁死）。
+ * 返回 null 表示 12 步内找不到安全点（调用方应保留原位并提示）。
+ */
+export function raftExitPoint(p: { x: number; z: number; yaw: number }): { x: number; z: number } | null {
+  const nx = Math.cos(p.yaw + Math.PI / 2);
+  const nz = Math.sin(p.yaw + Math.PI / 2);
+  for (let d = 4; d <= 12; d += 0.5) {
+    const x = p.x + nx * d;
+    const z = p.z + nz * d;
+    const inRiver = riverColliders().some((c) => Math.abs(x - c.cx) < c.hx + PLAYER_RADIUS && Math.abs(z - c.cz) < c.hz + PLAYER_RADIUS);
+    const inStruct = STRUCTURE_BOXES.some((c) => Math.abs(x - c.cx) < c.hx + PLAYER_RADIUS && Math.abs(z - c.cz) < c.hz + PLAYER_RADIUS);
+    if (!inRiver && !inStruct) return { x, z };
+  }
+  return null;
+}
+
+/** 竹林撒点（固定种子 LCG，确定性）：避开河道碰撞盒与寨子/对歌台结构盒。 */
+export function bambooScatter(
+  gx: number, gz: number, n: number, seed: number,
+): Array<{ x: number; z: number; h: number }> {
+  let s = seed >>> 0;
+  const rand = () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+  const out: Array<{ x: number; z: number; h: number }> = [];
+  let guard = 0;
+  while (out.length < n && guard < n * 8) {
+    guard++;
+    const x = gx + (rand() - 0.5) * 9;
+    const z = gz + (rand() - 0.5) * 9;
+    const inRiver = riverColliders().some((c) => Math.abs(x - c.cx) < c.hx + PLAYER_RADIUS && Math.abs(z - c.cz) < c.hz + PLAYER_RADIUS);
+    const inStruct = STRUCTURE_BOXES.some((c) => Math.abs(x - c.cx) < c.hx + PLAYER_RADIUS && Math.abs(z - c.cz) < c.hz + PLAYER_RADIUS);
+    if (inRiver || inStruct) continue;
+    out.push({ x, z, h: 4 + rand() * 2.5 });
+  }
+  return out;
+}
+
 /** 人形 NPC 共用 core/humanoid（带手臂/鞋/五官）。 */
 
 export class XiajianScene implements SceneModule {
@@ -154,13 +204,14 @@ export class XiajianScene implements SceneModule {
     const t = performance.now() / 1000;
     // 水面纹理流动（全局推进）
     tickWaterFlow(dt);
-    // 水面起伏（每段错相位，顶点 Y 动画）
+    // 水面起伏（每段错相位）。注意：水面段 rotation.x=-π/2，局部 +Y 经映射后垂直分量为零
+    // （setY 实为水平抖动），必须用局部 +Z（映射到世界 +Y）才有垂直起伏——与怀远一致。
     for (const seg of this.waterSegs) {
       const pos = seg.geo.attributes.position as THREE.BufferAttribute;
       const orig = seg.phase;
       for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i);
-        pos.setY(i, Math.sin(x * 1.3 + t * 1.8 + orig) * 0.05);
+        pos.setZ(i, Math.sin(x * 1.3 + t * 1.8 + orig) * 0.05);
       }
       pos.needsUpdate = true;
     }
@@ -186,7 +237,7 @@ export class XiajianScene implements SceneModule {
     this.raftGroup.position.set(p.x, 0.12, p.z);
     this.raftGroup.rotation.y = -p.yaw;
     if (this.player.isOnRaft) {
-      this.player.updateOnRaft(p.x, p.z, -p.yaw, this.lateralInput, dt);
+      this.player.updateOnRaft(p.x, p.z, -p.yaw, this.lateralInput, dt, this.raftArrived);
     }
     // 登筏点跟随竹筏
     this.raftDef.x = p.x;
@@ -225,10 +276,13 @@ export class XiajianScene implements SceneModule {
   leaveRaft(): void {
     if (!this.player.isOnRaft) return;
     const p = pathPoint(this.raftT);
-    // 上岸：移到筏位置的河岸一侧（沿法线外推）
-    const nx = Math.cos(p.yaw + Math.PI / 2);
-    const nz = Math.sin(p.yaw + Math.PI / 2);
-    this.player.teleport(p.x + nx * 5.0, p.z + nz * 5.0);
+    // 上岸：沿法线外推找安全点（固定 5.0 在急弯处可能落进相邻河段水盒 → 轴分离解算锁死）
+    const exit = raftExitPoint(p);
+    if (exit) {
+      this.player.teleport(exit.x, exit.z);
+    } else {
+      this.ctx.hud.showQuestDone('离岸太急，筏先靠回码头——稍后再试');
+    }
     this.player.leaveRaft();
     // 筏重置回码头，供再次乘坐
     this.raftT = 0;
@@ -369,11 +423,9 @@ export class XiajianScene implements SceneModule {
     const leaves = new THREE.InstancedMesh(GEO.coneGeo, sharedMaterial('xiajian-leaf', C.bambooLeaf), stalkCount);
     const m = new THREE.Matrix4();
     let idx = 0;
-    for (const [gx, gz, n] of groves) {
-      for (let i = 0; i < n; i++) {
-        const x = gx + (Math.random() - 0.5) * 9;
-        const z = gz + (Math.random() - 0.5) * 9;
-        const h = 4 + Math.random() * 2.5;
+    // 固定种子撒点（确定性 + 避开河道/结构碰撞盒），竹丛布局可复现、可测试
+    groves.forEach(([gx, gz, n], gi) => {
+      for (const { x, z, h } of bambooScatter(gx, gz, n, 101 + gi * 37)) {
         m.makeScale(0.09, h, 0.09);
         m.setPosition(x, h / 2, z);
         stalks.setMatrixAt(idx, m);
@@ -382,7 +434,7 @@ export class XiajianScene implements SceneModule {
         leaves.setMatrixAt(idx, m);
         idx++;
       }
-    }
+    });
     this.scene.add(stalks);
     this.scene.add(leaves);
     this.instanced.push(stalks, leaves);

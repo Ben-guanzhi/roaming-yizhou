@@ -36,13 +36,17 @@ export class InteractionRegistry {
     this.defs.length = 0;
   }
 
-  /** 找到距离玩家最近且范围内的交互点。 */
-  nearest(x: number, z: number, radius: number): InteractDef | null {
+  /**
+   * 找到距离玩家最近且在其声明半径内的交互点。
+   * 生效半径以 def.radius 为准（场景数据所有）；参数 cap 仅作为安全上限
+   * （如 UI 提示距离），不得小于 def.radius 否则声明半径失效。
+   */
+  nearest(x: number, z: number, cap = Infinity): InteractDef | null {
     let best: InteractDef | null = null;
-    let bestD = radius;
+    let bestD = Infinity;
     for (const d of this.defs) {
       const dist = Math.hypot(d.x - x, d.z - z);
-      if (dist <= d.radius && dist < bestD) {
+      if (dist <= d.radius && dist < bestD && dist <= cap) {
         best = d;
         bestD = dist;
       }

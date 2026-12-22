@@ -269,7 +269,8 @@ class Game {
 
   private updateInteractionHud(): void {
     const scene = this.manager.module as InteractiveScene | null;
-    const def = scene?.interactions?.nearest(this.player.position.x, this.player.position.z, 2.6) ?? null;
+    // 生效半径以 def.radius 为准（不再用固定 2.6 钳制，否则 raft 3.2 / folkgame 3.0 等声明半径失效）
+    const def = scene?.interactions?.nearest(this.player.position.x, this.player.position.z) ?? null;
     this.hud.setInteractTarget(def ? def.label : null);
   }
 
@@ -321,7 +322,7 @@ class Game {
     this.interactCooldown = true;
     window.setTimeout(() => { this.interactCooldown = false; }, 350);
     const scene = this.manager.module as InteractiveScene | null;
-    const def = scene?.interactions?.nearest(this.player.position.x, this.player.position.z, 2.6) ?? null;
+    const def = scene?.interactions?.nearest(this.player.position.x, this.player.position.z) ?? null;
     if (!def) return;
     this.runInteract(def);
   }

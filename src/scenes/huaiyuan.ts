@@ -81,6 +81,8 @@ export class HuaiyuanScene implements SceneModule {
   private npcGroups: THREE.Group[] = [];
   private cloudGroup = new THREE.Group();
   private waterGeo: THREE.BufferGeometry | null = null;
+  /** 小吃摊共用几何（支巷两摊 + 婆婆摊，构建期一次生成，dispose 统一释放）。 */
+  private snackStallSharedGeo: THREE.BufferGeometry | null = null;
   private instanced: THREE.InstancedMesh[] = [];
   private player!: Player;
 
@@ -265,9 +267,13 @@ export class HuaiyuanScene implements SceneModule {
       { x: 13.5, z: -20, label: '牛肉条摊' },
     ];
     const geo = snackStallGeo();
+    this.builtGeos.push(geo);
+    this.snackStallSharedGeo = geo;
+    // 共用同一份合并几何与顶点色材质（meshFromMerged 的 material 为全局缓存，不随场景释放）
+    const stallMat = meshFromMerged(geo).material as THREE.MeshLambertMaterial;
+    stallMat.vertexColors = true;
     for (const s of stalls) {
-      const mesh = new THREE.Mesh(geo, meshFromMerged(geo).material);
-      (mesh.material as THREE.MeshLambertMaterial).vertexColors = true;
+      const mesh = new THREE.Mesh(geo, stallMat);
       mesh.position.set(s.x, 0, s.z);
       this.scene.add(mesh);
       // 蒸笼冒热气的小圆柱装饰
@@ -295,6 +301,7 @@ export class HuaiyuanScene implements SceneModule {
     }
     // 龙江水面（独立几何体供顶点起伏动画；流动纹理）
     this.waterGeo = new THREE.PlaneGeometry(60, 60, 12, 12);
+    this.builtGeos.push(this.waterGeo);
     const river = new THREE.Mesh(this.waterGeo, waterMaterial(C.river));
     river.rotation.x = -Math.PI / 2;
     river.position.set(0, 0.02, 78);
@@ -347,8 +354,9 @@ export class HuaiyuanScene implements SceneModule {
       this.scene.add(g);
       this.npcGroups.push(g);
       if (i === 0) {
-        // 婆婆的豆腐圆摊（码头边）
-        const stall = new THREE.Mesh(snackStallGeo(), new THREE.MeshLambertMaterial({ vertexColors: true }));
+        // 婆婆的豆腐圆摊（码头边）：复用支巷摊位几何与顶点色材质（均已登记/缓存，不泄漏）
+        const stall = new THREE.Mesh(this.snackStallSharedGeo!, meshFromMerged(this.snackStallSharedGeo!).material);
+        (stall.material as THREE.MeshLambertMaterial).vertexColors = true;
         stall.position.set(5.5, 0, 40.5);
         this.scene.add(stall);
       }

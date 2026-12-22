@@ -32,7 +32,11 @@ export class QuestPanelController {
         const stepsText = quest.steps
           .map((_, i) => (i < idx ? '·' : i === idx ? '▸' : '○'))
           .join('');
-        li.innerHTML = `${quest.title}<span class="step">${stepsText} ${quest.steps[idx]?.hint ?? ''}</span>`;
+        li.textContent = quest.title;
+        const step = document.createElement('span');
+        step.className = 'step';
+        step.textContent = `${stepsText} ${quest.steps[idx]?.hint ?? ''}`;
+        li.appendChild(step);
         li.title = quest.steps.map((s, i) => `${i + 1}. ${s.hint}`).join('\n');
       }
       this.list.appendChild(li);

@@ -139,16 +139,19 @@ export class Player {
 
   /**
    * 竹筏帧更新：由场景驱动（沿河道折线前进）。
-   * 返回是否到达终点（靠岸）。
+   * @param arrived 场景判定的靠岸状态（raftT >= 航线总长）；返回值原样透出，
+   *                供调用方（main 循环）做「到达后停止横向输入」等决策。
    */
   updateOnRaft(
     raftX: number, raftZ: number, raftYaw: number,
-    lateral: number, dt: number,
+    lateral: number, dt: number, arrived: boolean,
   ): boolean {
     if (!this.onRaft) return false;
-    // 横向偏移平滑跟随输入
-    this.raftOffset += lateral * 2.4 * dt;
-    this.raftOffset = Math.max(-2.2, Math.min(2.2, this.raftOffset));
+    // 靠岸后横向输入冻结（玩家停驻筏上，不再漂移到筏边）
+    if (!arrived) {
+      this.raftOffset += lateral * 2.4 * dt;
+      this.raftOffset = Math.max(-2.2, Math.min(2.2, this.raftOffset));
+    }
     const cos = Math.cos(raftYaw);
     const sin = Math.sin(raftYaw);
     this.pos.x = raftX + cos * this.raftOffset;
@@ -160,7 +163,7 @@ export class Player {
       0.42 + Math.sin(performance.now() / 360) * 0.08,
       this.pos.z,
     );
-    return false;
+    return arrived;
   }
 
   /** 瞬移（登岸 / 场景初始化）。 */

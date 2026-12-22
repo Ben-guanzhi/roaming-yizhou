@@ -2,6 +2,7 @@
 package config
 
 import (
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -21,6 +22,10 @@ type Config struct {
 	MinPasswordLen int
 	// 前端静态目录（设置后本服务直接托管 SPA；留空则只做 API）
 	StaticDir string
+	// 可信反向代理的 X-Forwarded-For 信任列表（CIDR/IP，逗号分隔）。
+	// 只有直连方 RemoteAddr 落在此列表内，才采信其 XFF 最左非私有 IP；
+	// 否则用 RemoteAddr（默认本机/容器内网），防直连伪造 XFF 绕过限流。
+	TrustedProxies []*net.IPNet
 }
 
 func Load() Config {
@@ -31,7 +36,30 @@ func Load() Config {
 		TokenTTL:       time.Duration(envInt("TOKEN_TTL_HOURS", 720)) * time.Hour,
 		MinPasswordLen: envInt("MIN_PASSWORD_LEN", 6),
 		StaticDir:      os.Getenv("STATIC_DIR"),
+		TrustedProxies: parseProxies(env("TRUSTED_PROXIES", "")),
 	}
+}
+
+// parseProxies：解析 CIDR/IP 列表为信任网段（非法条目跳过）。
+func parseProxies(v string) []*net.IPNet {
+	if strings.TrimSpace(v) == "" {
+		return nil
+	}
+	var out []*net.IPNet
+	for _, p := range strings.Split(v, ",") {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if _, ipNet, err := net.ParseCIDR(p); err == nil {
+			out = append(out, ipNet)
+			continue
+		}
+		if ip := net.ParseIP(p); ip != nil {
+			out = append(out, &net.IPNet{IP: ip, Mask: net.CIDRMask(len(ip)*8, len(ip)*8)})
+		}
+	}
+	return out
 }
 
 func env(k, def string) string {

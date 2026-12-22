@@ -4,13 +4,18 @@ services:
     image: roaming-yizhou:latest
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      # 只绑定本机回环：生产经 Caddy 反代进入（X-Forwarded-For 取真实客户端 IP）；
+      # 直接暴露 0.0.0.0 会绕过反代让限流器把全员算作同一公网 IP。
+      - "127.0.0.1:8080:8080"
     environment:
       # 同源部署：前端由本服务托管，CORS 留空
       CORS_ORIGINS: ""
       DB_PATH: /data/roaming.db
       TOKEN_TTL_HOURS: "720"
       MIN_PASSWORD_LEN: "6"
+      # Caddy 同机反代时填其地址（容器网络内常见 172.16.0.0/12 或宿主机网关）；
+      # 留空则只按 RemoteAddr 限流（Caddy 场景会误把代理 IP 当全体用户）。
+      TRUSTED_PROXIES: ""
     volumes:
       - roaming-data:/data
 
