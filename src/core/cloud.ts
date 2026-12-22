@@ -179,9 +179,9 @@ export class CloudClient {
     }
   }
 
-  /** 注销账号（服务端级联删除会话与进度）。 */
-  async deleteAccount(): Promise<void> {
-    await this.request('DELETE', '/api/v1/account');
+  /** 注销账号（服务端级联删除会话与进度）。需密码再认证（令牌被盗不可仅凭令牌销号）。 */
+  async deleteAccount(password: string): Promise<void> {
+    await this.request('DELETE', '/api/v1/account', { password });
     this.token = null;
     saveSession(null);
     this.onTokenChange(null);

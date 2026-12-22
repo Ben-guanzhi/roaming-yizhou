@@ -195,8 +195,8 @@ class Game {
         this.menu.syncState(this.progress, null);
         this.account.refreshUser(null);
       },
-      onDelete: async () => {
-        await this.cloud.deleteAccount();
+      onDelete: async (password: string) => {
+        await this.cloud.deleteAccount(password);
         this.lastCloudVersion = -1;
         clearProgress();
         this.progress = loadProgress();

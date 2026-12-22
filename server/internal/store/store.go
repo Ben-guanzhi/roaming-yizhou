@@ -143,23 +143,27 @@ func (s *Store) CreateSession(userID int64, ttl time.Duration) (plain string, er
 	return plain, err
 }
 
+// UserByToken 校验令牌并返回用户（不含 password_hash——令牌路径无需密码哈希，
+// 减少不必要流转；需要哈希的再认证走 UserByID）。
 func (s *Store) UserByToken(plain string) (*User, error) {
 	// expires_at 为 RFC3339（零填充，字典序 = 时间序）；过期令牌视为无效。
 	// 惰性清理：校验未命中时顺手删掉已过期的本令牌行，过期行不再累积。
 	now := time.Now().UTC().Format(time.RFC3339)
 	row := s.db.QueryRow(`
-SELECT u.id, u.username, u.password_hash, u.created_at
+SELECT u.id, u.username, u.created_at
 FROM sessions s JOIN users u ON u.id = s.user_id
 WHERE s.token_hash = ? AND s.expires_at > ?`, hashToken(plain), now)
-	u, err := scanUser(row)
-	if err == nil {
-		return u, nil
+	var u User
+	var created string
+	if err := row.Scan(&u.ID, &u.Username, &created); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			_, _ = s.db.Exec(`DELETE FROM sessions WHERE token_hash = ? AND expires_at <= ?`, hashToken(plain), now)
+			return nil, ErrTokenInvalid
+		}
+		return nil, err
 	}
-	if errors.Is(err, ErrUserNotFound) {
-		_, _ = s.db.Exec(`DELETE FROM sessions WHERE token_hash = ? AND expires_at <= ?`, hashToken(plain), now)
-		return nil, ErrTokenInvalid
-	}
-	return nil, err
+	u.CreatedAt, _ = time.Parse(time.RFC3339, created)
+	return &u, nil
 }
 
 func (s *Store) DeleteSession(plain string) error {

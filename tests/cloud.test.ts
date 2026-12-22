@@ -1,8 +1,8 @@
 /**
- * 云存档合并策略（跨设备不丢进度）。
+ * 云存档合并策略（跨设备不丢进度）+ 注销账号密码再认证。
  */
-import { describe, it, expect } from 'vitest';
-import { mergeProgress } from '../src/core/cloud';
+import { describe, it, expect, vi } from 'vitest';
+import { mergeProgress, CloudClient } from '../src/core/cloud';
 import { defaultProgress } from '../src/core/persistence';
 
 describe('mergeProgress', () => {
@@ -33,5 +33,26 @@ describe('mergeProgress', () => {
   it('空进度合并不丢字段', () => {
     const m = mergeProgress(defaultProgress(), defaultProgress());
     expect(Object.keys(m).sort()).toEqual(Object.keys(defaultProgress()).sort());
+  });
+});
+
+describe('deleteAccount 密码再认证', () => {
+  it('注销请求携带密码并清除会话', async () => {
+    let capturedBody: unknown = null;
+    let capturedMethod = '';
+    let capturedPath = '';
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      capturedMethod = init.method ?? '';
+      capturedPath = String(_url);
+      capturedBody = init.body ? JSON.parse(String(init.body)) : null;
+      return { ok: true, status: 200, text: async () => '{"status":"ok"}' } as Response;
+    }));
+    const client = new CloudClient('http://test.local');
+    // 模拟已登录会话
+    await client.deleteAccount('secret123');
+    expect(capturedMethod).toBe('DELETE');
+    expect(capturedPath).toContain('/api/v1/account');
+    expect(capturedBody).toEqual({ password: 'secret123' });
+    vi.unstubAllGlobals();
   });
 });

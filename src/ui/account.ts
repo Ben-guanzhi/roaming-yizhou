@@ -7,7 +7,8 @@ import type { CloudUser } from '../core/cloud';
 export interface AccountHooks {
   onLogin(username: string, password: string, mode: 'login' | 'register'): Promise<string | null>;
   onLogout(): Promise<void>;
-  onDelete(): Promise<void>;
+  /** 注销账号；需用户输入密码再认证（服务端强制校验）。 */
+  onDelete(password: string): Promise<void>;
   onSync(): Promise<string>;
 }
 
@@ -116,7 +117,9 @@ export class AccountPanel {
     });
     this.body.querySelector('#acc-delete')?.addEventListener('click', () => {
       if (!window.confirm('确定注销账号？云端存档将一并删除，且不可恢复。')) return;
-      this.run(async () => { await this.hooks.onDelete(); this.user = null; this.render(); });
+      const password = window.prompt('请输入账号密码以确认注销：');
+      if (password === null) return; // 取消
+      this.run(async () => { await this.hooks.onDelete(password); this.user = null; this.render(); });
     });
   }
 

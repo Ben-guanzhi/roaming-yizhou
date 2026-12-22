@@ -113,7 +113,7 @@ func (s *Server) HandleStatic(dir string) {
 func (s *Server) limit(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.rl.allow(s.clientIP(r)) {
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "请求过于频繁，请稍后再试"})
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "请求过于频繁，请稍后再试", "code": "rate_limited"})
 			return
 		}
 		next(w, r)
@@ -125,7 +125,7 @@ func (s *Server) limitedPut(next func(http.ResponseWriter, *http.Request, *store
 	return func(w http.ResponseWriter, r *http.Request, u *store.User) {
 		// 按用户 ID 限速（authed 已验证令牌有效，u.ID 可信）
 		if !s.prl.allow(fmt.Sprintf("u:%d", u.ID)) {
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "保存过于频繁，请稍后再试"})
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "保存过于频繁，请稍后再试", "code": "rate_limited"})
 			return
 		}
 		next(w, r, u)
@@ -137,12 +137,12 @@ func (s *Server) authed(next func(http.ResponseWriter, *http.Request, *store.Use
 	return func(w http.ResponseWriter, r *http.Request) {
 		token := bearerToken(r)
 		if token == "" {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "未登录"})
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "未登录", "code": "not_authenticated"})
 			return
 		}
 		u, err := s.st.UserByToken(token)
 		if err != nil {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "登录状态已失效，请重新登录"})
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "登录状态已失效，请重新登录", "code": "token_invalid"})
 			return
 		}
 		next(w, r, u)

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"roamingyizhou/server/internal/auth"
 	"roamingyizhou/server/internal/store"
 )
 
@@ -21,11 +22,11 @@ type progressResponse struct {
 func (s *Server) handleGetProgress(w http.ResponseWriter, r *http.Request, u *store.User) {
 	data, updated, version, err := s.st.GetProgress(u.ID)
 	if errors.Is(err, store.ErrProgressGone) {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "还没有云存档"})
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "还没有云存档", "code": "no_progress"})
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "读取失败"})
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "读取失败", "code": "internal"})
 		return
 	}
 	writeJSON(w, http.StatusOK, progressResponse{
@@ -43,11 +44,11 @@ type putProgressRequest struct {
 func (s *Server) handlePutProgress(w http.ResponseWriter, r *http.Request, u *store.User) {
 	var req putProgressRequest
 	if err := decodeBody(r, &req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请求格式错误"})
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式错误", "code": "bad_request"})
 		return
 	}
 	if len(req.Data) > maxProgressBytes {
-		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "存档过大"})
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "存档过大", "code": "too_large"})
 		return
 	}
 	// 原子条件写：基线不匹配 → 409 + 服务端当前版本（单事务，无 TOCTOU 窗口）
@@ -62,11 +63,11 @@ func (s *Server) handlePutProgress(w http.ResponseWriter, r *http.Request, u *st
 		if gerr == nil {
 			resp = progressResponse{Data: data, UpdatedAt: upd.UTC().Format(time.RFC3339), Version: int64(version)}
 		}
-		writeJSON(w, http.StatusConflict, map[string]any{"error": "云端已有更新的存档", "serverData": resp})
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "云端已有更新的存档", "code": "conflict", "serverData": resp})
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存失败"})
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "保存失败", "code": "internal"})
 		return
 	}
 	writeJSON(w, http.StatusOK, progressResponse{
@@ -74,10 +75,35 @@ func (s *Server) handlePutProgress(w http.ResponseWriter, r *http.Request, u *st
 	})
 }
 
+type deleteAccountRequest struct {
+	Password string `json:"password"`
+}
+
+// handleDeleteAccount 注销账号（级联删除会话与进度）。
+// 必须携带密码再认证：令牌被盗时不可仅凭令牌不可逆销号。
 func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request, u *store.User) {
-	if err := s.st.DeleteUser(u.ID); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "注销失败"})
+	var req deleteAccountRequest
+	if err := decodeBody(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式错误", "code": "bad_request"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	if req.Password == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请输入密码确认注销", "code": "password_required"})
+		return
+	}
+	// 再认证：按当前用户重查密码哈希并校验（UserByID 已含 PasswordHash）
+	full, err := s.st.UserByID(u.ID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "注销失败", "code": "internal"})
+		return
+	}
+	if !auth.Verify(req.Password, full.PasswordHash) {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "密码错误，注销被拒绝", "code": "bad_password"})
+		return
+	}
+	if err := s.st.DeleteUser(u.ID); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "注销失败", "code": "internal"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "code": "ok"})
 }

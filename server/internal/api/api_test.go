@@ -192,7 +192,18 @@ func TestProgressFlow(t *testing.T) {
 func TestDeleteAccount(t *testing.T) {
 	_, ts := newTestServer(t)
 	token := register(t, ts, "注销者", "secret123")
+	// 无密码 → 400（再认证强制）
 	res, _ := do(t, ts, http.MethodDelete, "/api/v1/account", token, nil)
+	if res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("无密码注销应 400，得到 %d", res.StatusCode)
+	}
+	// 错密码 → 401
+	res, _ = do(t, ts, http.MethodDelete, "/api/v1/account", token, map[string]string{"password": "wrong"})
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("错密码注销应 401，得到 %d", res.StatusCode)
+	}
+	// 正确密码 → 200，令牌随之失效
+	res, _ = do(t, ts, http.MethodDelete, "/api/v1/account", token, map[string]string{"password": "secret123"})
 	if res.StatusCode != 200 {
 		t.Fatalf("delete: %d", res.StatusCode)
 	}

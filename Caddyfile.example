@@ -7,5 +7,12 @@
 # 服务端只信任来自该列表的 XFF；不可信直连一律按 RemoteAddr 限流（防伪造 XFF 绕过）。
 your-domain.com {
 	encode zstd gzip
+	# 安全头：HSTS（强制 HTTPS）、MIME 嗅探禁止、点击劫持防御、引用来源限制
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
 	reverse_proxy 127.0.0.1:8080
 }
