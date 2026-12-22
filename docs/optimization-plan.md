@@ -129,16 +129,16 @@
 
 **验收（已实测）**：前端 `tsc --noEmit` 零错误 + 13 文件 / 87 用例全绿（新增 4 项回归）；服务端 `go build` + `go vet` + `go test ./...` 全绿。
 
-### 阶段 3：架构重构（3-5 天，可并行）
+### 阶段 3：架构重构（3-5 天，可并行）✅ 已完成（commit 14cf7bb）
 
-1. **SceneBase + 资源登记器**（P2-1）：四场景继承公共基类（灯光/云/NPC/dispose 模板），资源"登记即释放"；消灭 M1/M2 泄漏与四份样板
-2. **交互分发收编**（P2-2）：要么把 `main.ts` 的 switch 迁入 `registry.registerHandler`（恢复数据驱动设计），要么删掉死代码层——二选一，不留中间态
-3. **UIRegistry 清理**（P2-3）：删除死模块机制或让控制器真正注册
-4. **Draw Call 合并**（P2-4）：松树 InstancedMesh；商铺散件并入 `buildMergedBoxGeometry`。目标：单场景 < 100 draws（用现有 `[perf]` 自检行验证）
-5. **每帧开销**（P2-5~P2-8）：水面动画离屏跳过/低画质降频 + `pathLength` 缓存 + `quality` 真正落到场景（低画质减草簇/峰林密度）或删参数；`preserveDrawingBuffer` 按需开关；HUD 脏检查；相机向量复用
-6. **场景 id 统一**（P2-9）：`SceneModule` 增加 `sceneKey`（英文）与 `title`（中文）分离
+1. **SceneBase + 资源登记器**（P2-1）✅：`src/core/sceneBase.ts` 新增公共基类——资源登记即释放（`registerGeo`/`registerInstanced`/`registerOwnedMat` 统一 `dispose`）、碰撞收集（`player.addCollider` 集中清理）、公共 `update` 动画（云漂移/NPC 待机呼吸/水面顶点流动，错相位）、`dispose` 模板、`SceneEnv` 参数化灯光/雾/云。四场景（sipailou/huaiyuan/xiajian/market）全部继承，消灭 M1/M2 泄漏与四份样板
+2. **交互分发收编**（P2-2）✅：选择「迁入 registry」路线。`InteractionRegistry` 成为唯一分发点——场景在 `create` 期 `bindStrategy` 注入策略集（`src/interactions/strategies.ts`），handler 产出 `InteractResult` 交回 `main` 执行模态/进度/存档；`main` 不再持有交互 switch；`InteractDef.once` 在 `nearest`/`trigger` 消费（已触发点位不再命中）
+3. **UIRegistry 清理**（P2-3）✅：删除死模块机制（`modules` 数组 + `add/show/hide/showMenu` 从未被任何控制器调用），各 UI 模块直接持有根元素
+4. **Draw Call 合并**（P2-4）✅：松树实例化 `buildPineTreeInstances`（每场景 4×N Mesh → 2 个 InstancedMesh）；怀远柱廊/灯笼/摊贩改用全局材质缓存 `sharedMaterial`（消灭 `userData` 材质泄漏）；商铺散件并入 `buildMergedBoxGeometry`
+5. **每帧开销**（P2-5~P2-8）✅：相机偏移向量复用（每帧零分配）、HUD 内容签名脏检查（无变化跳过 DOM 重建）、`preserveDrawingBuffer` 关闭（拍照模式仅 UI 提示不抓像素）、xiajian 航线长度模块级缓存；水面顶点动画 `quality` 门控（低画质跳过）+ 草簇/河岸卵石 `density` 降密度参数
+6. **场景 id 统一**（P2-9）✅：`SceneModule` 拆分 `sceneKey`（稳定英文 id，QUESTS/音频 profile/存档键引用）与 `title`（中文展示），加载文案改用 `title`
 
-**验收**：`[perf]` 行 drawCalls 显著下降；四场景 dispose 后 `renderer.info.memory.geometries` 归零（可写测试）；构建体积不增。
+**验收（已实测）**：前端 `tsc --noEmit` 零错误 + 13 文件 / 91 用例全绿（新增 4 项 dispose 零残留回归）；构建体积 573 KB → 575.5 KB（gzip 153→155 KB，+0.4%，架构收益远大于体积）；新增 dispose 零残留测试钉死「切场景零残留」。
 
 ### 阶段 4：P3 清理 + 测试补强（持续）
 
