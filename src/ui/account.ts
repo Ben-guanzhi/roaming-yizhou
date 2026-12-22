@@ -46,14 +46,17 @@ export class AccountPanel {
     this.render();
   }
 
-  private async run<T>(fn: () => Promise<T>): Promise<void> {
+  private async run<T>(fn: () => Promise<T>, onError?: (e: unknown) => void): Promise<void> {
     if (this.busy) return;
     this.setBusy(true);
+    let err: unknown;
     try {
       await fn();
-    } finally {
-      this.setBusy(false);
+    } catch (e) {
+      err = e;
     }
+    this.setBusy(false);
+    if (err) onError?.(err);
   }
 
   private render(): void {
@@ -119,7 +122,17 @@ export class AccountPanel {
       if (!window.confirm('确定注销账号？云端存档将一并删除，且不可恢复。')) return;
       const password = window.prompt('请输入账号密码以确认注销：');
       if (password === null) return; // 取消
-      this.run(async () => { await this.hooks.onDelete(password); this.user = null; this.render(); });
+      this.run(
+        async () => {
+          await this.hooks.onDelete(password);
+          this.user = null;
+          this.render();
+        },
+        (e) => {
+          const msg = this.body.querySelector('#acc-msg');
+          if (msg) msg.textContent = (e as Error).message || '注销失败，请稍后重试。';
+        },
+      );
     });
   }
 
