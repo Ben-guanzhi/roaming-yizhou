@@ -11,14 +11,14 @@ import * as THREE from 'three';
 import {
   buildMergedBoxGeometry, meshFromMerged, boxMesh, cylMesh, coneMesh,
   planeMesh, GEO, sharedMaterial, waterMaterial, tickWaterFlow,
-  pineTree, buildGrassTufts, buildBankStones, buildSkyDome, buildCloudGroup,
+  buildGrassTufts, buildBankStones, buildPineTreeInstances,
 } from '../core/assets';
 import { P, GROUND_COOL, FOG_COOL, SKY_TOP_COOL, SKY_MID_COOL } from '../core/palette';
-import { buildHumanoidGeo, humanoidMaterial } from '../core/humanoid';
-import type { SceneModule, SceneContext } from '../core/sceneManager';
-import type { Player } from '../player/player';
-import { InteractionRegistry } from '../interactions/registry';
-import type { InteractDef, Collider } from '../core/types';
+import { buildHumanoidGeo } from '../core/humanoid';
+import { SceneBase, type SceneEnv } from '../core/sceneBase';
+import type { SceneContext } from '../core/sceneManager';
+import { makeInteractStrategy, stageDialogId } from '../interactions/strategies';
+import type { InteractDef } from '../core/types';
 
 const C = {
   ground: GROUND_COOL,
@@ -68,7 +68,10 @@ export function pathPoint(t: number): { x: number; z: number; yaw: number } {
   return { x: last[0], z: last[1], yaw: 0 };
 }
 
+/** 航线总长（固定折线，模块级缓存一次）。 */
+let cachedPathLength: number | null = null;
 function pathLength(): number {
+  if (cachedPathLength !== null) return cachedPathLength;
   let acc = 0;
   for (let i = 0; i < RIVER_PATH.length - 1; i++) {
     acc += Math.hypot(
@@ -76,6 +79,7 @@ function pathLength(): number {
       RIVER_PATH[i + 1][1] - RIVER_PATH[i][1],
     );
   }
+  cachedPathLength = acc;
   return acc;
 }
 
@@ -151,17 +155,23 @@ export function bambooScatter(
 
 /** 人形 NPC 共用 core/humanoid（带手臂/鞋/五官）。 */
 
-export class XiajianScene implements SceneModule {
-  readonly id = '下枧河';
-  readonly scene = new THREE.Scene();
-  readonly interactions = new InteractionRegistry();
-  private colliders: Collider[] = [];
-  private builtGeos: THREE.BufferGeometry[] = [];
-  private instanced: THREE.InstancedMesh[] = [];
+/** 场景环境参数（河谷清透天色）。 */
+const ENV: SceneEnv = {
+  fogNear: 50,
+  fogFar: 160,
+  fogColor: FOG_COOL,
+  skyTop: SKY_TOP_COOL,
+  skyMid: SKY_MID_COOL,
+  hemi: { sky: 0xdcecf5, ground: 0x9ab074, intensity: 0.95 },
+  sun: { color: 0xfff2d8, intensity: 0.85, pos: [25, 45, -15] },
+  cloudCount: 6,
+  cloudSeed: 3,
+};
+
+export class XiajianScene extends SceneBase {
+  readonly sceneKey = 'xiajian';
+  readonly title = '下枧河';
   private waterSegs: Array<{ mesh: THREE.Mesh; geo: THREE.BufferGeometry; phase: number }> = [];
-  private npcGroups: THREE.Group[] = [];
-  private cloudGroup = new THREE.Group();
-  private player!: Player;
   private ctx!: SceneContext;
 
   private raftGroup = new THREE.Group();
@@ -173,17 +183,14 @@ export class XiajianScene implements SceneModule {
 
   create(ctx: SceneContext): void {
     this.ctx = ctx;
-    this.player = ctx.player;
-    this.player.clearColliders();
+    this.init(ctx);
     this.player.leaveRaft();
-    this.colliders.length = 0;
-    this.builtGeos.length = 0;
-    this.instanced.length = 0;
+    this.interactions.bindStrategy(makeInteractStrategy(stageDialogId(this.sceneKey)));
     this.raftT = 0;
     this.raftArrived = false;
     this.arrivedHintShown = false;
 
-    this.buildLighting();
+    this.buildLighting(ENV);
     this.buildTerrain();
     this.buildRiver();
     this.buildBankTrees();
@@ -194,7 +201,6 @@ export class XiajianScene implements SceneModule {
     this.buildStage();
     this.buildRaft();
     this.buildNPCs();
-    this.buildClouds();
     this.registerInteractions();
     // 出生点在码头岸边（不能在 (3,-42)：那落在第 0 段水域碰撞盒内，轴分离解算会把玩家锁死）
     ctx.player.teleport(SPAWN[0], SPAWN[1]);
@@ -204,23 +210,21 @@ export class XiajianScene implements SceneModule {
     const t = performance.now() / 1000;
     // 水面纹理流动（全局推进）
     tickWaterFlow(dt);
-    // 水面起伏（每段错相位）。注意：水面段 rotation.x=-π/2，局部 +Y 经映射后垂直分量为零
-    // （setY 实为水平抖动），必须用局部 +Z（映射到世界 +Y）才有垂直起伏——与怀远一致。
-    for (const seg of this.waterSegs) {
-      const pos = seg.geo.attributes.position as THREE.BufferAttribute;
-      const orig = seg.phase;
-      for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i);
-        pos.setZ(i, Math.sin(x * 1.3 + t * 1.8 + orig) * 0.05);
+    // 水面起伏（每段错相位；低画质跳过顶点动画，P2-5）。注意：水面段 rotation.x=-π/2，
+    // 局部 +Y 经映射后垂直分量为零（setY 实为水平抖动），必须用局部 +Z（映射到世界 +Y）
+    // 才有垂直起伏——与怀远一致。
+    if (this.quality === 'high') {
+      for (const seg of this.waterSegs) {
+        const pos = seg.geo.attributes.position as THREE.BufferAttribute;
+        const orig = seg.phase;
+        for (let i = 0; i < pos.count; i++) {
+          const x = pos.getX(i);
+          pos.setZ(i, Math.sin(x * 1.3 + t * 1.8 + orig) * 0.05);
+        }
+        pos.needsUpdate = true;
       }
-      pos.needsUpdate = true;
     }
-    // 云缓慢漂移
-    this.cloudGroup.position.x = Math.sin(t * 0.02) * 6;
-    // NPC 待机呼吸（错相位）
-    this.npcGroups.forEach((g, i) => {
-      g.position.y = Math.sin(t * 1.6 + i * 2.1) * 0.03;
-    });
+    this.animateShared(t);
     // 竹筏前进
     if (this.player.isOnRaft && !this.raftArrived) {
       this.raftT += 2.6 * dt;
@@ -246,23 +250,11 @@ export class XiajianScene implements SceneModule {
   }
 
   dispose(_ctx: SceneContext): void {
-    for (const g of this.builtGeos) g.dispose();
-    this.builtGeos.length = 0;
     for (const seg of this.waterSegs) seg.geo.dispose();
     this.waterSegs.length = 0;
-    for (const im of this.instanced) {
-      this.scene.remove(im);
-      im.dispose();
-    }
-    this.instanced.length = 0;
-    this.colliders.length = 0;
     this.scene.remove(this.raftGroup);
-    this.player.clearColliders();
+    this.disposeCore();
     this.player.leaveRaft();
-    this.interactions.clear();
-    while (this.scene.children.length > 0) {
-      this.scene.remove(this.scene.children[0]);
-    }
   }
 
   /** 登筏 / 离筏（main 的 raft 交互策略调用）。 */
@@ -295,17 +287,6 @@ export class XiajianScene implements SceneModule {
     this.lateralInput = lateral;
   }
 
-  private buildLighting(): void {
-    this.scene.add(new THREE.HemisphereLight(0xdcecf5, 0x9ab074, 0.95));
-    const sun = new THREE.DirectionalLight(0xfff2d8, 0.85);
-    sun.position.set(25, 45, -15);
-    this.scene.add(sun);
-    this.scene.fog = new THREE.Fog(FOG_COOL, 50, 160);
-    // 天空穹顶（河谷更清透的天顶色）
-    const sky = buildSkyDome(SKY_TOP_COOL, FOG_COOL, SKY_MID_COOL);
-    this.builtGeos.push(sky.geometry);
-    this.scene.add(sky);
-  }
 
   private buildTerrain(): void {
     const ground = planeMesh(220, 220, C.ground);
@@ -353,36 +334,36 @@ export class XiajianScene implements SceneModule {
     // 注意：碰撞体为轴对齐近似，河面分段较直，误差可接受
   }
 
-  /** 河岸行道树（沿折线两岸）。 */
+  /** 河岸行道树（沿折线两岸；实例化合并为 2 个 Draw Call）。 */
   private buildBankTrees(): void {
+    const spots: Array<{ x: number; z: number; rotY: number; color: number }> = [];
     for (let i = 1; i < 5; i++) {
       const t = (i / 5) * pathLength();
       const p = pathPoint(t);
       for (const side of [-1, 1]) {
-        const tree = pineTree(i % 2 ? P.greenDark : P.green);
-        tree.position.set(
-          p.x + Math.cos(p.yaw + Math.PI / 2) * side * 8.5,
-          0,
-          p.z + Math.sin(p.yaw + Math.PI / 2) * side * 8.5,
-        );
-        this.scene.add(tree);
+        spots.push({
+          x: p.x + Math.cos(p.yaw + Math.PI / 2) * side * 8.5,
+          z: p.z + Math.sin(p.yaw + Math.PI / 2) * side * 8.5,
+          rotY: 0,
+          color: i % 2 ? P.greenDark : P.green,
+        });
       }
     }
     // 竹林外圈的阔叶树点缀
-    const roundTree = pineTree(P.greenDark);
-    roundTree.position.set(-24, 0, 20);
-    this.scene.add(roundTree);
+    spots.push({ x: -24, z: 20, rotY: 0, color: P.greenDark });
+    const { trunks, canopies } = buildPineTreeInstances(this.scene, spots);
+    this.registerInstanced(trunks);
+    this.registerInstanced(canopies);
   }
 
-  /** 河岸卵石 + 草地（实例化低成本点缀；撒在河道两侧，避免水面）。 */
+  /** 河岸卵石 + 草地（实例化低成本点缀；撒在河道两侧，避免水面；低画质密度减半）。 */
   private buildBankStones(): void {
-    this.instanced.push(
-      buildBankStones(this.scene, 40, [-30, -13], [-46, 42], 41),
-      buildBankStones(this.scene, 40, [13, 30], [-46, 42], 43),
-      buildGrassTufts(this.scene, 50, [-30, -14], [-28, 38], 47),
-      buildGrassTufts(this.scene, 50, [14, 30], [-30, 40], 53),
-      buildGrassTufts(this.scene, 40, [-30, -30], [-48, -26], 59),
-    );
+    const d = this.scaleFor(this.quality);
+    this.registerInstanced(buildBankStones(this.scene, 40, [-30, -13], [-46, 42], 41, d));
+    this.registerInstanced(buildBankStones(this.scene, 40, [13, 30], [-46, 42], 43, d));
+    this.registerInstanced(buildGrassTufts(this.scene, 50, [-30, -14], [-28, 38], 47, d));
+    this.registerInstanced(buildGrassTufts(this.scene, 50, [14, 30], [-30, 40], 53, d));
+    this.registerInstanced(buildGrassTufts(this.scene, 40, [-30, -30], [-48, -26], 59, d));
   }
 
   /** 喀斯特峰林：两岸成簇的锥形山体（两色 InstancedMesh）。 */
@@ -407,7 +388,7 @@ export class XiajianScene implements SceneModule {
         }
       }
       this.scene.add(peaks);
-      this.instanced.push(peaks);
+      this.registerInstanced(peaks);
     }
   }
 
@@ -437,7 +418,8 @@ export class XiajianScene implements SceneModule {
     });
     this.scene.add(stalks);
     this.scene.add(leaves);
-    this.instanced.push(stalks, leaves);
+    this.registerInstanced(stalks);
+    this.registerInstanced(leaves);
   }
 
   /** 流河寨：河湾处的吊脚楼寨子。 */
@@ -446,7 +428,7 @@ export class XiajianScene implements SceneModule {
       { x: 0, y: 1.7, z: 0, sx: 3.4, sy: 2.2, sz: 3.0, color: C.wood },
       { x: 0, y: 3.05, z: 0, sx: 3.9, sy: 0.3, sz: 3.4, color: C.roof },
     ]);
-    this.builtGeos.push(hutGeo);
+    this.registerGeo(hutGeo);
     const spots: Array<[number, number, number]> = [
       [-14, 12, 0.4], [-11, 16, -0.3], [-17.5, 9, 1.1],
     ];
@@ -512,7 +494,7 @@ export class XiajianScene implements SceneModule {
       { x: 0, y: 0.42, z: 0, sx: 2.4, sy: 0.14, sz: 4.8, color: C.raftDark },
       { x: 0.4, y: 0.62, z: -1.6, sx: 0.14, sy: 0.9, sz: 0.14, color: C.woodDark },
     ]);
-    this.builtGeos.push(body);
+    this.registerGeo(body);
     this.raftGroup.add(meshFromMerged(body));
     this.scene.add(this.raftGroup);
   }
@@ -527,13 +509,7 @@ export class XiajianScene implements SceneModule {
       [-7, 13.5, 0.5],
     ];
     geos.forEach((geo, i) => {
-      this.builtGeos.push(geo);
-      const g = new THREE.Group();
-      g.add(new THREE.Mesh(geo, humanoidMaterial()));
-      g.position.set(spots[i][0], 0, spots[i][1]);
-      g.rotation.y = spots[i][2];
-      this.scene.add(g);
-      this.npcGroups.push(g);
+      this.addNpc(geo, spots[i][0], spots[i][1], spots[i][2]);
     });
   }
 
@@ -550,14 +526,6 @@ export class XiajianScene implements SceneModule {
     for (const d of defs) this.interactions.register(d);
     this.raftDef = this.interactions.defsOf().find((d) => d.id === 'raft')!;
     for (const c of this.colliders) this.player.addCollider(c);
-  }
-
-  /** 天空云：公共云层（buildCloudGroup），缓慢漂移。 */
-  private buildClouds(): void {
-    const clouds = buildCloudGroup(3);
-    this.builtGeos.push(clouds.geo);
-    this.cloudGroup = clouds.group;
-    this.scene.add(this.cloudGroup);
   }
 
 }

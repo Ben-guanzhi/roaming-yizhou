@@ -223,8 +223,8 @@ export interface CloudLayer {
   geo: THREE.BufferGeometry;
 }
 
-/** 生成漂浮云层：6 团云固定种子撒点，高度 22~30，缓慢左右漂移由调用方动画。 */
-export function buildCloudGroup(seed = 3): CloudLayer {
+/** 生成漂浮云层：固定种子撒点，高度 22~30，缓慢左右漂移由调用方动画。 */
+export function buildCloudGroup(seed = 3, count = 6): CloudLayer {
   const cloudGeo = buildMergedBoxGeometry([
     { x: 0, y: 0, z: 0, sx: 6, sy: 0.8, sz: 2.4, color: 0xf4f8fa },
     { x: -1.6, y: 0.5, z: 0, sx: 3, sy: 0.8, sz: 1.8, color: 0xf4f8fa },
@@ -237,7 +237,7 @@ export function buildCloudGroup(seed = 3): CloudLayer {
   };
   const group = new THREE.Group();
   const mat = sharedMaterial('cloud-white', 0xf4f8fa);
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < count; i++) {
     const cloud = new THREE.Mesh(cloudGeo, mat);
     cloud.position.set(-55 + rand() * 110, 22 + rand() * 8, -55 + rand() * 110);
     cloud.rotation.y = rand() * Math.PI;
@@ -256,17 +256,19 @@ export function buildGrassTufts(
   xRange: [number, number],
   zRange: [number, number],
   seed = 7,
+  density = 1,
 ): THREE.InstancedMesh {
   let s = seed >>> 0;
   const rand = () => {
     s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
     return s / 4294967296;
   };
-  const total = count * 3;
+  const total = Math.max(3, Math.round(count * density)) * 3;
   const grass = new THREE.InstancedMesh(GEO.coneGeo, material('grass', 0x4a7440), total);
   const m = new THREE.Matrix4();
   let i = 0;
-  for (let t = 0; t < count; t++) {
+  const tufts = Math.round(total / 3);
+  for (let t = 0; t < tufts; t++) {
     const x = xRange[0] + rand() * (xRange[1] - xRange[0]);
     const z = zRange[0] + rand() * (zRange[1] - zRange[0]);
     for (let b = 0; b < 3; b++) {
@@ -289,15 +291,17 @@ export function buildBankStones(
   xRange: [number, number],
   zRange: [number, number],
   seed = 13,
+  density = 1,
 ): THREE.InstancedMesh {
   let s = seed >>> 0;
   const rand = () => {
     s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
     return s / 4294967296;
   };
-  const stones = new THREE.InstancedMesh(GEO.boxGeo, material('bank-stone', 0x9a9184), count);
+  const n = Math.max(1, Math.round(count * density));
+  const stones = new THREE.InstancedMesh(GEO.boxGeo, material('bank-stone', 0x9a9184), n);
   const m = new THREE.Matrix4();
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < n; i++) {
     const w = 0.3 + rand() * 0.5;
     const x = xRange[0] + rand() * (xRange[1] - xRange[0]);
     const z = zRange[0] + rand() * (zRange[1] - zRange[0]);
@@ -325,6 +329,66 @@ export function pineTree(color: number): THREE.Group {
   c3.position.y = 2.95;
   g.add(c3);
   return g;
+}
+
+/** 松树点位（位置 + 绕 Y 旋转 + 冠色）。 */
+export interface PineSpot {
+  x: number; z: number;
+  rotY: number;
+  color: number;
+}
+
+/** 三层层高 / 半径 / 高度（与 pineTree 的锥冠一致，供实例化复用）。 */
+const PINE_TIERS: Array<[number, number, number]> = [
+  [1.5, 1.0, 1.5],
+  [2.25, 0.78, 1.25],
+  [2.95, 0.5, 1.0],
+];
+
+/**
+ * 实例化松树群（P2-4）：全部树合并为 2 个 InstancedMesh（树干 + 三层锥冠），
+ * 每棵树的 rotY / 冠色经实例矩阵与实例颜色编码。调用方负责 dispose 与挂载。
+ * 树几何不变（低模观感一致），Draw Call 从 4×N 降到 2。
+ */
+export function buildPineTreeInstances(
+  parent: THREE.Object3D,
+  spots: PineSpot[],
+): { trunks: THREE.InstancedMesh; canopies: THREE.InstancedMesh } {
+  const n = spots.length;
+  const trunks = new THREE.InstancedMesh(GEO.cylGeo, material('pine-trunk', 0x6a4a2c), n);
+  const canopyMat = material('pine-canopy', 0xffffff);
+  const canopies = new THREE.InstancedMesh(GEO.coneGeo, canopyMat, n * PINE_TIERS.length);
+  const m = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  const sc = new THREE.Vector3();
+  const col = new THREE.Color();
+  for (let i = 0; i < n; i++) {
+    const s = spots[i];
+    pos.set(s.x, 0, s.z);
+    quat.setFromAxisAngle(up, s.rotY);
+    // 树干：基元半径 0.5 / 高 1 → 实例缩放 (0.32, 1.1, 0.32)
+    sc.set(0.32, 1.1, 0.32);
+    m.compose(pos, quat, sc);
+    trunks.setMatrixAt(i, m);
+    for (let k = 0; k < PINE_TIERS.length; k++) {
+      const [y, r, h] = PINE_TIERS[k];
+      pos.set(s.x, y, s.z);
+      // 锥体基元半径 0.5 / 高 1 → 实例缩放 (2r, h, 2r)
+      sc.set(r * 2, h, r * 2);
+      m.compose(pos, quat, sc);
+      canopies.setMatrixAt(i * PINE_TIERS.length + k, m);
+      col.setHex(s.color);
+      canopies.setColorAt(i * PINE_TIERS.length + k, col);
+    }
+  }
+  trunks.instanceMatrix.needsUpdate = true;
+  canopies.instanceMatrix.needsUpdate = true;
+  if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
+  parent.add(trunks);
+  parent.add(canopies);
+  return { trunks, canopies };
 }
 
 export function planeMesh(w: number, h: number, color: number, rotX = -Math.PI / 2): THREE.Mesh {

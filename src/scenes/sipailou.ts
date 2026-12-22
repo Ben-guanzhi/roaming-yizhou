@@ -9,14 +9,14 @@
 import * as THREE from 'three';
 import {
   buildMergedBoxGeometry, meshFromMerged, boxMesh, cylMesh, sphereMesh,
-  planeMesh, pineTree, buildGrassTufts, buildSkyDome, buildCloudGroup, type BoxPart,
+  planeMesh, buildGrassTufts, buildPineTreeInstances, type BoxPart,
 } from '../core/assets';
 import { P, GROUND_WARM, FOG_SKY, SKY_TOP_WARM, SKY_MID_WARM } from '../core/palette';
-import { buildHumanoidGeo, humanoidMaterial } from '../core/humanoid';
-import type { SceneModule, SceneContext } from '../core/sceneManager';
-import type { Player } from '../player/player';
-import { InteractionRegistry } from '../interactions/registry';
-import type { InteractDef, Collider } from '../core/types';
+import { buildHumanoidGeo } from '../core/humanoid';
+import { SceneBase, type SceneEnv } from '../core/sceneBase';
+import type { SceneContext } from '../core/sceneManager';
+import { makeInteractStrategy, stageDialogId } from '../interactions/strategies';
+import type { InteractDef } from '../core/types';
 
 /** 调色板（全场景统一暖灰红） */
 const C = {
@@ -41,24 +41,27 @@ const C = {
 
 /** 人形 NPC：共用 core/humanoid（带手臂/鞋/五官的比例人形）。 */
 
-export class SipailouScene implements SceneModule {
-  readonly id = '四牌楼老城';
-  readonly scene = new THREE.Scene();
-  readonly interactions = new InteractionRegistry();
-  private colliders: Collider[] = [];
-  private builtGeos: THREE.BufferGeometry[] = [];
-  private npcGroups: THREE.Group[] = [];
-  private cloudGroup = new THREE.Group();
-  private instanced: THREE.InstancedMesh[] = [];
-  private player!: Player;
+/** 场景环境参数（暖色午后）。 */
+const ENV: SceneEnv = {
+  fogNear: 40,
+  fogFar: 130,
+  fogColor: FOG_SKY,
+  skyTop: SKY_TOP_WARM,
+  skyMid: SKY_MID_WARM,
+  hemi: { sky: 0xdcecf5, ground: 0x8a7a5a, intensity: 0.9 },
+  sun: { color: 0xfff2d8, intensity: 0.85, pos: [30, 50, 10] },
+  cloudCount: 6,
+  cloudSeed: 11,
+};
+
+export class SipailouScene extends SceneBase {
+  readonly sceneKey = 'sipailou';
+  readonly title = '四牌楼老城';
 
   create(ctx: SceneContext): void {
-    this.player = ctx.player;
-    this.player.clearColliders();
-    this.colliders.length = 0;
-    this.builtGeos.length = 0;
-
-    this.buildLighting();
+    this.init(ctx);
+    this.interactions.bindStrategy(makeInteractStrategy(stageDialogId(this.sceneKey)));
+    this.buildLighting(ENV);
     this.buildGround();
     this.buildPavilion();
     this.buildStreets();
@@ -72,49 +75,11 @@ export class SipailouScene implements SceneModule {
   }
 
   update(_dt: number): void {
-    const t = performance.now() / 1000;
-    // 云缓慢漂移
-    this.cloudGroup.position.x = Math.sin(t * 0.02) * 8;
-    // NPC 待机呼吸（错相位，避免同步机械感）
-    this.npcGroups.forEach((g, i) => {
-      g.position.y = Math.sin(t * 1.6 + i * 2.1) * 0.03;
-    });
+    this.animateShared(performance.now() / 1000);
   }
 
   dispose(_ctx: SceneContext): void {
-    for (const g of this.builtGeos) g.dispose();
-    this.builtGeos.length = 0;
-    for (const im of this.instanced) {
-      this.scene.remove(im);
-      im.dispose();
-    }
-    this.instanced.length = 0;
-    this.colliders.length = 0;
-    this.interactions.clear();
-    while (this.scene.children.length > 0) {
-      this.scene.remove(this.scene.children[0]);
-    }
-    this.player.clearColliders();
-  }
-
-  get collidersOf(): readonly Collider[] {
-    return this.colliders;
-  }
-
-  private buildLighting(): void {
-    this.scene.add(new THREE.HemisphereLight(0xdcecf5, 0x8a7a5a, 0.9));
-    const sun = new THREE.DirectionalLight(0xfff2d8, 0.85);
-    sun.position.set(30, 50, 10);
-    this.scene.add(sun);
-    this.scene.fog = new THREE.Fog(FOG_SKY, 40, 130);
-    // 天空穹顶（顶点色渐变，不受雾染）
-    const sky = buildSkyDome(SKY_TOP_WARM, FOG_SKY, SKY_MID_WARM);
-    this.builtGeos.push(sky.geometry);
-    this.scene.add(sky);
-    const clouds = buildCloudGroup(11);
-    this.builtGeos.push(clouds.geo);
-    this.cloudGroup = clouds.group;
-    this.scene.add(this.cloudGroup);
+    this.disposeCore();
   }
 
   private buildGround(): void {
@@ -148,7 +113,7 @@ export class SipailouScene implements SceneModule {
       { x: -(S - 1.5), y: 3, z: S, sx: 9, sy: 5, sz: 1.2, color: C.wallStone2 },
       { x: S - 1.5, y: 3, z: S, sx: 9, sy: 5, sz: 1.2, color: C.wallStone2 },
     ]);
-    this.builtGeos.push(geo);
+    this.registerGeo(geo);
     this.scene.add(meshFromMerged(geo));
 
     // 碰撞体：四角墩 + 墙段（门洞留空 → 四个方向可穿行）
@@ -172,7 +137,7 @@ export class SipailouScene implements SceneModule {
       { x: 0, y: 6.4, z: 0, sx: S * 2 + 1, sy: 0.5, sz: S * 2 + 1, color: C.woodDark },
       { x: 0, y: 6.7, z: 0, sx: S * 2 + 1.6, sy: 0.3, sz: S * 2 + 1.6, color: C.red },
     ]);
-    this.builtGeos.push(deck);
+    this.registerGeo(deck);
     this.scene.add(meshFromMerged(deck));
     const roof = buildMergedBoxGeometry([
       { x: 0, y: 8.2, z: 0, sx: S * 2 + 3, sy: 0.4, sz: 10, color: C.roofDark },
@@ -183,7 +148,7 @@ export class SipailouScene implements SceneModule {
       { x: -(S + 1.2), y: 8.75, z: 0, sx: 0.34, sy: 0.7, sz: 0.34, color: C.roofDark },
       { x: S + 1.2, y: 8.75, z: 0, sx: 0.34, sy: 0.7, sz: 0.34, color: C.roofDark },
     ]);
-    this.builtGeos.push(roof);
+    this.registerGeo(roof);
     this.scene.add(meshFromMerged(roof));
 
     // 四向匾额（合并在一块几何体内）
@@ -197,7 +162,7 @@ export class SipailouScene implements SceneModule {
       { x: S + 0.1, y: 5.8, z: 0, sx: 0.14, sy: 0.12, sz: 3.4, color: C.red },
       { x: -(S + 0.1), y: 5.8, z: 0, sx: 0.14, sy: 0.12, sz: 3.4, color: C.red },
     ]);
-    this.builtGeos.push(plaques);
+    this.registerGeo(plaques);
     this.scene.add(meshFromMerged(plaques));
 
     // 红漆木柱（四门洞两侧）
@@ -230,7 +195,7 @@ export class SipailouScene implements SceneModule {
       { x: 0, y: 1.8, z: 0, sx: 7, sy: 3.6, sz: 5.4, color: wallColors[colorIdx % 3] },
       { x: 0, y: 3.9, z: 0, sx: 7.4, sy: 0.3, sz: 5.8, color: C.roofDark },
     ]);
-    this.builtGeos.push(bodyGeo);
+    this.registerGeo(bodyGeo);
     const g = new THREE.Group();
     g.add(meshFromMerged(bodyGeo));
     const sign = boxMesh(2.6, 0.7, 0.15, C.sign);
@@ -261,14 +226,7 @@ export class SipailouScene implements SceneModule {
       [0, 18, Math.PI], [17, 2, -Math.PI / 2], [-2, -17, 0],
     ];
     geos.forEach((geo, i) => {
-      this.builtGeos.push(geo);
-      const g = new THREE.Group();
-      const m = new THREE.Mesh(geo, humanoidMaterial());
-      g.add(m);
-      g.position.set(positions[i][0], 0, positions[i][1]);
-      g.rotation.y = positions[i][2];
-      this.scene.add(g);
-      this.npcGroups.push(g);
+      this.addNpc(geo, positions[i][0], positions[i][1], positions[i][2]);
       if (i === 2) {
         // 茶摊
         const stall = boxMesh(2.2, 0.9, 1.4, C.wood);
@@ -281,28 +239,32 @@ export class SipailouScene implements SceneModule {
     });
   }
 
-  /** 远景：会仙山（北）+ 龙江（西）。 */
-  /** 街边空地草簇。 */
+  /** 街边空地草簇（低画质密度减半，P2-5）。 */
   private buildGrass(): void {
-    this.instanced.push(
-      buildGrassTufts(this.scene, 90, [-30, 30], [-32, 32], 11),
-      buildGrassTufts(this.scene, 40, [-34, -20], [-34, -22], 23),
-      buildGrassTufts(this.scene, 40, [20, 34], [22, 34], 31),
+    const d = this.scaleFor(this.quality);
+    this.registerInstanced(
+      buildGrassTufts(this.scene, 90, [-30, 30], [-32, 32], 11, d),
+    );
+    this.registerInstanced(
+      buildGrassTufts(this.scene, 40, [-34, -20], [-34, -22], 23, d),
+    );
+    this.registerInstanced(
+      buildGrassTufts(this.scene, 40, [20, 34], [22, 34], 31, d),
     );
   }
 
-  /** 街边行道树（低模松树，稀疏点缀）。 */
+  /** 街边行道树（低模松树，稀疏点缀；实例化合并为 2 个 Draw Call）。 */
   private buildTrees(): void {
     // 树种在牌楼与商铺之间的四个街角，避开道路与建筑 footprint。
     const spots: Array<[number, number]> = [
       [16, 16], [-16, 16], [16, -16], [-16, -16],
     ];
-    spots.forEach(([x, z], i) => {
-      const tree = pineTree(i % 2 ? P.greenDark : P.green);
-      tree.position.set(x, 0, z);
-      tree.rotation.y = i * 1.3;
-      this.scene.add(tree);
-    });
+    const { trunks, canopies } = buildPineTreeInstances(
+      this.scene,
+      spots.map(([x, z], i) => ({ x, z, rotY: i * 1.3, color: i % 2 ? P.greenDark : P.green })),
+    );
+    this.registerInstanced(trunks);
+    this.registerInstanced(canopies);
   }
 
   private buildDistantViews(): void {
@@ -315,7 +277,7 @@ export class SipailouScene implements SceneModule {
       });
     }
     const mg = buildMergedBoxGeometry(mountainParts);
-    this.builtGeos.push(mg);
+    this.registerGeo(mg);
     this.scene.add(meshFromMerged(mg));
     const river = planeMesh(10, 160, C.river);
     river.rotation.x = -Math.PI / 2;

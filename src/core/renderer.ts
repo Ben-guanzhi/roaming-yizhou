@@ -15,7 +15,8 @@ export class Renderer {
 
   constructor(container: HTMLElement) {
     this.container = container;
-    this.three = new THREE.WebGLRenderer({ antialias: false, alpha: false, powerPreference: 'default', preserveDrawingBuffer: true });
+    // preserveDrawingBuffer=false：拍照模式仅为 UI 提示（不抓取画布像素），无需保留后缓冲
+    this.three = new THREE.WebGLRenderer({ antialias: false, alpha: false, powerPreference: 'default', preserveDrawingBuffer: false });
     this.three.setClearColor(0x9ec9e8);
     this.applyQuality('high');
     container.appendChild(this.three.domElement);

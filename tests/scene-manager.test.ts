@@ -19,7 +19,8 @@ function fakeRenderer(): Renderer {
 
 function fakeModule(id: string): SceneModule {
   return {
-    id,
+    sceneKey: id,
+    title: id,
     scene: new THREE.Scene(),
     interactions: new InteractionRegistry(),
     create: () => {},
@@ -66,7 +67,7 @@ describe('SceneManager module/scene 语义', () => {
 
   it('未提供 interactions 的模块也不报错（可选字段）', async () => {
     const mgr = makeManager();
-    const mod: SceneModule = { id: 'x', scene: new THREE.Scene(), create: () => {}, update: () => {}, dispose: () => {} };
+    const mod: SceneModule = { sceneKey: 'x', title: 'x', scene: new THREE.Scene(), create: () => {}, update: () => {}, dispose: () => {} };
     await mgr.enter(mod, 'high', { overlay: null, text: () => {} });
     expect(mgr.module?.interactions).toBeUndefined();
   });

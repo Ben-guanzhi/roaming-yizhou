@@ -12,8 +12,6 @@ export class UIRegistry {
   joystick!: HTMLElement;
   photoHint!: HTMLElement;
 
-  private modules: Array<{ show(): void; hide(): void }> = [];
-
   constructor() {
     this.menu = el('menu');
     this.loading = el('loading-overlay');
@@ -23,11 +21,6 @@ export class UIRegistry {
     this.pausePanel = el('pause-panel');
     this.joystick = el('joystick');
     this.photoHint = el('photo-hint');
-  }
-
-  /** 注册一个可整体显示的 UI 模块。 */
-  add(m: { show(): void; hide(): void }): void {
-    this.modules.push(m);
   }
 
   showLoading(text: string): void {
@@ -41,13 +34,11 @@ export class UIRegistry {
   }
 
   showMenu(): void {
-    for (const m of this.modules) m.hide();
     this.menu.classList.remove('hidden');
   }
 
   hideMenu(): void {
     this.menu.classList.add('hidden');
-    for (const m of this.modules) m.show();
   }
 
   resize(): void {

@@ -8,15 +8,15 @@
 import * as THREE from 'three';
 import {
   buildMergedBoxGeometry, meshFromMerged, boxMesh, cylMesh,
-  planeMesh, torusMesh, GEO, waterMaterial, tickWaterFlow,
-  pineTree, buildGrassTufts, buildSkyDome, buildCloudGroup, type BoxPart,
+  planeMesh, torusMesh, GEO, waterMaterial, tickWaterFlow, sharedMaterial,
+  buildGrassTufts, buildPineTreeInstances, type BoxPart,
 } from '../core/assets';
 import { P, GROUND_WARM, FOG_SKY, SKY_TOP_WARM, SKY_MID_WARM } from '../core/palette';
-import { buildHumanoidGeo, humanoidMaterial } from '../core/humanoid';
-import type { SceneModule, SceneContext } from '../core/sceneManager';
-import type { Player } from '../player/player';
-import { InteractionRegistry } from '../interactions/registry';
-import type { InteractDef, Collider } from '../core/types';
+import { buildHumanoidGeo } from '../core/humanoid';
+import { SceneBase, type SceneEnv } from '../core/sceneBase';
+import type { SceneContext } from '../core/sceneManager';
+import { makeInteractStrategy, stageDialogId } from '../interactions/strategies';
+import type { InteractDef } from '../core/types';
 
 /** 怀远调色板：青砖、黑瓦、白墙、木色招牌、暖黄灯光（公共色引用全局调色板） */
 const C = {
@@ -72,28 +72,30 @@ function snackStallGeo(): THREE.BufferGeometry {
   ]);
 }
 
-export class HuaiyuanScene implements SceneModule {
-  readonly id = '怀远古镇';
-  readonly scene = new THREE.Scene();
-  readonly interactions = new InteractionRegistry();
-  private colliders: Collider[] = [];
-  private builtGeos: THREE.BufferGeometry[] = [];
-  private npcGroups: THREE.Group[] = [];
-  private cloudGroup = new THREE.Group();
+/** 场景环境参数（青砖灰瓦的阴天漫射）。 */
+const ENV: SceneEnv = {
+  fogNear: 45,
+  fogFar: 140,
+  fogColor: FOG_SKY,
+  skyTop: SKY_TOP_WARM,
+  skyMid: SKY_MID_WARM,
+  hemi: { sky: 0xdcecf5, ground: 0x8a7a5a, intensity: 0.85 },
+  sun: { color: 0xfff2d8, intensity: 0.8, pos: [20, 40, -10] },
+  cloudCount: 6,
+  cloudSeed: 17,
+};
+
+export class HuaiyuanScene extends SceneBase {
+  readonly sceneKey = 'huaiyuan';
+  readonly title = '怀远古镇';
   private waterGeo: THREE.BufferGeometry | null = null;
   /** 小吃摊共用几何（支巷两摊 + 婆婆摊，构建期一次生成，dispose 统一释放）。 */
   private snackStallSharedGeo: THREE.BufferGeometry | null = null;
-  private instanced: THREE.InstancedMesh[] = [];
-  private player!: Player;
 
   create(ctx: SceneContext): void {
-    this.player = ctx.player;
-    this.player.clearColliders();
-    this.colliders.length = 0;
-    this.builtGeos.length = 0;
-    this.instanced.length = 0;
-
-    this.buildLighting();
+    this.init(ctx);
+    this.interactions.bindStrategy(makeInteractStrategy(stageDialogId(this.sceneKey)));
+    this.buildLighting(ENV);
     this.buildGround();
     this.buildArcadeStreet();
     this.buildBackCourtyards();
@@ -109,16 +111,11 @@ export class HuaiyuanScene implements SceneModule {
 
   update(_dt: number): void {
     const t = performance.now() / 1000;
-    // 云缓慢漂移
-    this.cloudGroup.position.x = Math.sin(t * 0.02) * 8;
+    this.animateShared(t);
     // 水面纹理流动（全局推进）
     tickWaterFlow(_dt);
-    // NPC 待机呼吸（错相位）
-    this.npcGroups.forEach((g, i) => {
-      g.position.y = Math.sin(t * 1.6 + i * 2.1) * 0.03;
-    });
-    // 河面起伏（远处龙江意象）
-    if (this.waterGeo) {
+    // 河面起伏（远处龙江意象；低画质跳过顶点动画，P2-5）
+    if (this.waterGeo && this.quality === 'high') {
       const pos = this.waterGeo.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i);
@@ -130,35 +127,9 @@ export class HuaiyuanScene implements SceneModule {
   }
 
   dispose(_ctx: SceneContext): void {
-    for (const g of this.builtGeos) g.dispose();
-    this.builtGeos.length = 0;
-    for (const im of this.instanced) {
-      this.scene.remove(im);
-      im.dispose();
-    }
-    this.instanced.length = 0;
-    this.colliders.length = 0;
-    this.interactions.clear();
-    while (this.scene.children.length > 0) {
-      this.scene.remove(this.scene.children[0]);
-    }
-    this.player.clearColliders();
-  }
-
-  private buildLighting(): void {
-    this.scene.add(new THREE.HemisphereLight(0xdcecf5, 0x8a7a5a, 0.85));
-    const sun = new THREE.DirectionalLight(0xfff2d8, 0.8);
-    sun.position.set(20, 40, -10);
-    this.scene.add(sun);
-    this.scene.fog = new THREE.Fog(FOG_SKY, 45, 140);
-    // 天空穹顶
-    const sky = buildSkyDome(SKY_TOP_WARM, FOG_SKY, SKY_MID_WARM);
-    this.builtGeos.push(sky.geometry);
-    this.scene.add(sky);
-    const clouds = buildCloudGroup(17);
-    this.builtGeos.push(clouds.geo);
-    this.cloudGroup = clouds.group;
-    this.scene.add(this.cloudGroup);
+    this.waterGeo = null;
+    this.snackStallSharedGeo = null;
+    this.disposeCore();
   }
 
   private buildGround(): void {
@@ -194,7 +165,7 @@ export class HuaiyuanScene implements SceneModule {
     const zList: number[] = [];
     for (let z = -34; z <= 34; z += 4) zList.push(z);
     const count = zList.length * 2;
-    const cols = new THREE.InstancedMesh(GEO.cylGeo, this.materialFor(C.brick2), count);
+    const cols = new THREE.InstancedMesh(GEO.cylGeo, sharedMaterial(`huaiyuan-col-${C.brick2}`, C.brick2), count);
     const m = new THREE.Matrix4();
     let idx = 0;
     for (const z of zList) {
@@ -204,10 +175,10 @@ export class HuaiyuanScene implements SceneModule {
       }
     }
     this.scene.add(cols);
-    this.instanced.push(cols);
+    this.registerInstanced(cols);
 
     // 暖黄灯笼（InstancedMesh）
-    const lanterns = new THREE.InstancedMesh(GEO.sphereGeo, this.materialFor(C.lantern), 12);
+    const lanterns = new THREE.InstancedMesh(GEO.sphereGeo, sharedMaterial(`huaiyuan-lantern-${C.lantern}`, C.lantern), 12);
     idx = 0;
     for (const z of [-26, -10, 6, 22]) {
       for (const x of [-3.6, 3.6]) {
@@ -216,25 +187,15 @@ export class HuaiyuanScene implements SceneModule {
       }
     }
     this.scene.add(lanterns);
-    this.instanced.push(lanterns);
-  }
-
-  private materialFor(color: number): THREE.MeshLambertMaterial {
-    // 复用 core 的按色缓存的材质
-    const key = `huaiyuan-${color}`;
-    let mat = this.scene.userData[key] as THREE.MeshLambertMaterial | undefined;
-    if (!mat) {
-      mat = new THREE.MeshLambertMaterial({ color, flatShading: true });
-      this.scene.userData[key] = mat;
-    }
-    return mat;
+    this.registerInstanced(lanterns);
   }
 
   private buildShop(cx: number, cz: number, brick: number): void {
     const { body, roof } = shopGeoParts(7.5, 9, brick);
     const bodyGeo = buildMergedBoxGeometry(body);
     const roofGeo = buildMergedBoxGeometry(roof);
-    this.builtGeos.push(bodyGeo, roofGeo);
+    this.registerGeo(bodyGeo);
+    this.registerGeo(roofGeo);
     const g = new THREE.Group();
     g.add(meshFromMerged(bodyGeo));
     g.add(meshFromMerged(roofGeo));
@@ -267,7 +228,7 @@ export class HuaiyuanScene implements SceneModule {
       { x: 13.5, z: -20, label: '牛肉条摊' },
     ];
     const geo = snackStallGeo();
-    this.builtGeos.push(geo);
+    this.registerGeo(geo);
     this.snackStallSharedGeo = geo;
     // 共用同一份合并几何与顶点色材质（meshFromMerged 的 material 为全局缓存，不随场景释放）
     const stallMat = meshFromMerged(geo).material as THREE.MeshLambertMaterial;
@@ -301,7 +262,7 @@ export class HuaiyuanScene implements SceneModule {
     }
     // 龙江水面（独立几何体供顶点起伏动画；流动纹理）
     this.waterGeo = new THREE.PlaneGeometry(60, 60, 12, 12);
-    this.builtGeos.push(this.waterGeo);
+    this.registerGeo(this.waterGeo);
     const river = new THREE.Mesh(this.waterGeo, waterMaterial(C.river));
     river.rotation.x = -Math.PI / 2;
     river.position.set(0, 0.02, 78);
@@ -321,7 +282,7 @@ export class HuaiyuanScene implements SceneModule {
       { x: -1.2, y: 3.4, z: 0.25, sx: 3.4, sy: 1.8, sz: 0.1, color: C.lantern },
       { x: 1.2, y: 3.4, z: 0.25, sx: 3.4, sy: 1.8, sz: 0.1, color: C.lantern },
     ]);
-    this.builtGeos.push(backdrop);
+    this.registerGeo(backdrop);
     const bm = meshFromMerged(backdrop);
     bm.position.set(0, 0.5, -47.5);
     this.scene.add(bm);
@@ -346,13 +307,7 @@ export class HuaiyuanScene implements SceneModule {
       [2.5, 39, 0.6], [-3.5, 12, -0.4],
     ];
     geos.forEach((geo, i) => {
-      this.builtGeos.push(geo);
-      const g = new THREE.Group();
-      g.add(new THREE.Mesh(geo, humanoidMaterial()));
-      g.position.set(spots[i][0], 0, spots[i][1]);
-      g.rotation.y = spots[i][2];
-      this.scene.add(g);
-      this.npcGroups.push(g);
+      this.addNpc(geo, spots[i][0], spots[i][1], spots[i][2]);
       if (i === 0) {
         // 婆婆的豆腐圆摊（码头边）：复用支巷摊位几何与顶点色材质（均已登记/缓存，不泄漏）
         const stall = new THREE.Mesh(this.snackStallSharedGeo!, meshFromMerged(this.snackStallSharedGeo!).material);
@@ -363,26 +318,25 @@ export class HuaiyuanScene implements SceneModule {
     });
   }
 
-  /** 庭院与街边草簇。 */
+  /** 庭院与街边草簇（低画质密度减半，P2-5）。 */
   private buildGrass(): void {
-    this.instanced.push(
-      buildGrassTufts(this.scene, 60, [-14, 14], [6, 14], 17),
-      buildGrassTufts(this.scene, 60, [-14, 14], [-26, -14], 19),
-      buildGrassTufts(this.scene, 50, [-22, -6], [16, 46], 29),
-    );
+    const d = this.scaleFor(this.quality);
+    this.registerInstanced(buildGrassTufts(this.scene, 60, [-14, 14], [6, 14], 17, d));
+    this.registerInstanced(buildGrassTufts(this.scene, 60, [-14, 14], [-26, -14], 19, d));
+    this.registerInstanced(buildGrassTufts(this.scene, 50, [-22, -6], [16, 46], 29, d));
   }
 
-  /** 街角与码头边行道树。 */
+  /** 街角与码头边行道树（实例化合并为 2 个 Draw Call）。 */
   private buildTrees(): void {
     const spots: Array<[number, number]> = [
       [-7.5, -6], [7.5, -10], [-8, 30], [8, 34],
     ];
-    spots.forEach(([x, z], i) => {
-      const tree = pineTree(i % 2 ? P.greenDark : P.green);
-      tree.position.set(x, 0, z);
-      tree.rotation.y = i * 0.9;
-      this.scene.add(tree);
-    });
+    const { trunks, canopies } = buildPineTreeInstances(
+      this.scene,
+      spots.map(([x, z], i) => ({ x, z, rotY: i * 0.9, color: i % 2 ? P.greenDark : P.green })),
+    );
+    this.registerInstanced(trunks);
+    this.registerInstanced(canopies);
   }
 
   /** 远景：山影 + 两侧绿意。 */
@@ -395,7 +349,7 @@ export class HuaiyuanScene implements SceneModule {
       });
     }
     const hg = buildMergedBoxGeometry(hills);
-    this.builtGeos.push(hg);
+    this.registerGeo(hg);
     this.scene.add(meshFromMerged(hg));
   }
 

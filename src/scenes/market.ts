@@ -5,14 +5,14 @@
  * 文化内容（小游戏名/描述/台词）全部集中在 src/data，标注待文化顾问审核。
  */
 import * as THREE from 'three';
-import type { SceneContext, SceneModule } from '../core/sceneManager';
+import type { SceneContext } from '../core/sceneManager';
 import {
-  buildMergedBoxGeometry, meshFromMerged, GEO, sharedMaterial, buildSkyDome, buildCloudGroup,
+  buildMergedBoxGeometry, meshFromMerged, GEO, sharedMaterial,
 } from '../core/assets';
-import { buildHumanoidGeo, humanoidMaterial } from '../core/humanoid';
+import { buildHumanoidGeo } from '../core/humanoid';
 import { GROUND_WARM, FOG_SKY, SKY_TOP_WARM, SKY_MID_WARM } from '../core/palette';
-import { InteractionRegistry } from '../interactions/registry';
-import type { Player } from '../player/player';
+import { SceneBase, type SceneEnv } from '../core/sceneBase';
+import { makeInteractStrategy, stageDialogId } from '../interactions/strategies';
 
 const C = {
   stall: 0xb8734a, stall2: 0xa85a3a, roof: 0x8a4a32, canopy: 0xd05a3a,
@@ -24,24 +24,28 @@ const C = {
 const RING_R = 13;
 const STALL_COUNT = 10;
 
-export class MarketScene implements SceneModule {
-  readonly id = 'market';
-  readonly scene = new THREE.Scene();
-  readonly interactions = new InteractionRegistry();
+/** 场景环境参数（节庆暖光）。 */
+const ENV: SceneEnv = {
+  fogNear: 45,
+  fogFar: 140,
+  fogColor: FOG_SKY,
+  skyTop: SKY_TOP_WARM,
+  skyMid: SKY_MID_WARM,
+  hemi: { sky: 0xfff4e0, ground: 0x9a8a70, intensity: 1.1 },
+  sun: { color: 0xfff0d8, intensity: 0.75, pos: [20, 40, 12] },
+  cloudCount: 6,
+  cloudSeed: 23,
+};
 
-  private builtGeos: THREE.BufferGeometry[] = [];
-  private npcGroups: THREE.Object3D[] = [];
-  private cloudGroup = new THREE.Group();
-  private instanced: THREE.InstancedMesh[] = [];
-  private colliders: Array<{ cx: number; cz: number; hx: number; hz: number }> = [];
-  private player!: Player;
+export class MarketScene extends SceneBase {
+  readonly sceneKey = 'market';
+  readonly title = '歌圩集市';
 
   create(ctx: SceneContext): void {
-    this.player = ctx.player;
-    this.player.clearColliders();
-    this.colliders.length = 0;
+    this.init(ctx);
+    this.interactions.bindStrategy(makeInteractStrategy(stageDialogId(this.sceneKey)));
     ctx.player.teleport(0, 6); // 南面牌坊内侧出生（相机在身后 z≈13.7，不会被牌坊横梁遮住）
-    this.buildLighting();
+    this.buildLighting(ENV);
     this.buildGround();
     this.buildGate();
     this.buildStalls();
@@ -53,42 +57,11 @@ export class MarketScene implements SceneModule {
   }
 
   update(_dt: number): void {
-    const t = performance.now() / 1000;
-    // 云缓慢漂移
-    this.cloudGroup.position.x = Math.sin(t * 0.02) * 8;
-    // NPC 待机呼吸（错相位）
-    this.npcGroups.forEach((g, i) => {
-      g.position.y = Math.sin(t * 1.4 + i * 2.1) * 0.04;
-    });
+    this.animateShared(performance.now() / 1000);
   }
 
   dispose(_ctx: SceneContext): void {
-    for (const g of this.builtGeos) g.dispose();
-    this.builtGeos.length = 0;
-    for (const im of this.instanced) {
-      this.scene.remove(im);
-      im.dispose();
-    }
-    this.instanced.length = 0;
-    this.colliders.length = 0;
-    this.interactions.clear();
-    while (this.scene.children.length > 0) this.scene.remove(this.scene.children[0]);
-    this.player.clearColliders();
-  }
-
-  private buildLighting(): void {
-    this.scene.add(new THREE.HemisphereLight(0xfff4e0, 0x9a8a70, 1.1));
-    const sun = new THREE.DirectionalLight(0xfff0d8, 0.75);
-    sun.position.set(20, 40, 12);
-    this.scene.add(sun);
-    this.scene.fog = new THREE.Fog(FOG_SKY, 45, 140);
-    const sky = buildSkyDome(SKY_TOP_WARM, FOG_SKY, SKY_MID_WARM);
-    this.builtGeos.push(sky.geometry);
-    this.scene.add(sky);
-    const clouds = buildCloudGroup(23);
-    this.builtGeos.push(clouds.geo);
-    this.cloudGroup = clouds.group;
-    this.scene.add(this.cloudGroup);
+    this.disposeCore();
   }
 
   private buildGround(): void {
@@ -97,7 +70,7 @@ export class MarketScene implements SceneModule {
       // 中心戏台圜（石板地）
       { x: 0, y: 0.0, z: 0, sx: 17, sy: 0.06, sz: 17, color: C.stone },
     ]);
-    this.builtGeos.push(groundGeo);
+    this.registerGeo(groundGeo);
     this.scene.add(meshFromMerged(groundGeo));
   }
 
@@ -109,7 +82,7 @@ export class MarketScene implements SceneModule {
       { x: 0, y: 4.8, z: RING_R + 3, sx: 7.2, sy: 0.5, sz: 1.0, color: C.stageRoof },
       { x: 0, y: 5.3, z: RING_R + 3, sx: 2.4, sy: 0.5, sz: 1.2, color: C.canopy },
     ]);
-    this.builtGeos.push(geo);
+    this.registerGeo(geo);
     this.scene.add(meshFromMerged(geo));
     this.colliders.push(
       { cx: -3, cz: RING_R + 3, hx: 0.6, hz: 0.6 },
@@ -133,7 +106,7 @@ export class MarketScene implements SceneModule {
       this.colliders.push({ cx: x, cz: z, hx: 1.9, hz: 1.2 });
     }
     const geo = buildMergedBoxGeometry(parts);
-    this.builtGeos.push(geo);
+    this.registerGeo(geo);
     this.scene.add(meshFromMerged(geo));
   }
 
@@ -149,7 +122,7 @@ export class MarketScene implements SceneModule {
       { x: 0, y: 4.0, z: 0, sx: 4.6, sy: 0.5, sz: 4.6, color: C.stageRoof },
       { x: 0, y: 4.8, z: 0, sx: 1.6, sy: 1.0, sz: 1.6, color: C.canopy },
     ]);
-    this.builtGeos.push(geo);
+    this.registerGeo(geo);
     this.scene.add(meshFromMerged(geo));
     this.colliders.push({ cx: 0, cz: 0, hx: 4.2, hz: 4.2 });
   }
@@ -162,7 +135,7 @@ export class MarketScene implements SceneModule {
       { x: -10.1, y: 0.9, z: -9, sx: 0.22, sy: 1.8, sz: 0.22, color: 0x6a4a28 },
       { x: -7.9, y: 0.9, z: -9, sx: 0.22, sy: 1.8, sz: 0.22, color: 0x6a4a28 },
     ]);
-    this.builtGeos.push(tossGeo);
+    this.registerGeo(tossGeo);
     this.scene.add(meshFromMerged(tossGeo));
     this.colliders.push({ cx: -9, cz: -9, hx: 1.6, hz: 1.6 });
 
@@ -173,7 +146,7 @@ export class MarketScene implements SceneModule {
       { x: 9, y: 0.9, z: -8.6, sx: 2.4, sy: 0.3, sz: 0.3, color: 0x9a7448 },
       { x: 9, y: 0.9, z: -8.0, sx: 2.4, sy: 0.3, sz: 0.3, color: 0x9a7448 },
     ]);
-    this.builtGeos.push(rhythmGeo);
+    this.registerGeo(rhythmGeo);
     this.scene.add(meshFromMerged(rhythmGeo));
     this.colliders.push({ cx: 9, cz: -9, hx: 1.9, hz: 1.1 });
 
@@ -188,7 +161,7 @@ export class MarketScene implements SceneModule {
       { x: 0.3, y: 2.1, z: -13, sx: 0.1, sy: 1.0, sz: 0.1, color: 0x3a6a9a },
       { x: 0.9, y: 2.1, z: -13, sx: 0.1, sy: 1.0, sz: 0.1, color: 0x4a8a5a },
     ]);
-    this.builtGeos.push(memoryGeo);
+    this.registerGeo(memoryGeo);
     this.scene.add(meshFromMerged(memoryGeo));
     this.colliders.push({ cx: 0, cz: -13, hx: 1.6, hz: 1.0 });
   }
@@ -211,18 +184,13 @@ export class MarketScene implements SceneModule {
       lanterns.setMatrixAt(i, m);
     }
     this.scene.add(lanterns);
-    this.instanced.push(lanterns);
+    this.registerInstanced(lanterns);
   }
 
   private buildNPCs(): void {
     const mk = (cx: number, cz: number, shirt: number, hair: number, skin: number, costume: Parameters<typeof buildHumanoidGeo>[4]) => {
       const geo = buildHumanoidGeo(shirt, 0x4a3a2a, hair, skin, costume);
-      this.builtGeos.push(geo);
-      const mesh = new THREE.Mesh(geo, humanoidMaterial());
-      mesh.position.set(cx, 0, cz);
-      mesh.rotation.y = Math.atan2(-cx, -cz) || 0;
-      this.scene.add(mesh);
-      this.npcGroups.push(mesh);
+      this.addNpc(geo, cx, cz, Math.atan2(-cx, -cz) || 0);
     };
     // 圩日阿姐：红头巾 + 腰带 + 围裙 + 发髻（游戏创作文本，待文化顾问审核）
     mk(-3.4, 6.5, 0xa83c2c, 0x2a1a10, 0xe8c8a8, {

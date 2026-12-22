@@ -23,6 +23,10 @@ export class HudController {
   /** 瞬时提示（打卡/奖励/靠岸/小游戏失败），5 秒后自动消失 */
   private toast: string | null = null;
   private toastTimer: number | null = null;
+  /** 脏检查缓存：上次渲染的内容签名（null = 从未渲染，首帧必渲染） */
+  private lastKey: string | null = null;
+  /** 上次交互提示 label（避免重复写 DOM） */
+  private lastTarget: string | null = null;
 
   constructor(onInteract: () => void) {
     this.root = document.querySelector('#hud')!;
@@ -43,8 +47,10 @@ export class HudController {
     this.interactBtn.style.display = 'none';
   }
 
-  /** 显示/隐藏交互提示。label 为空则隐藏。 */
+  /** 显示/隐藏交互提示。label 为空则隐藏。重复设置同一 label 不重复写 DOM。 */
   setInteractTarget(label: string | null): void {
+    if (label === this.lastTarget) return;
+    this.lastTarget = label;
     if (label) {
       this.promptLabel.textContent = label;
       this.prompt.classList.remove('hidden');
@@ -73,7 +79,7 @@ export class HudController {
     this.renderQuestHud();
   }
 
-  /** 统一渲染：瞬时提示（若有）+ 活动任务线 + 触屏折叠提示。 */
+  /** 统一渲染：瞬时提示（若有）+ 活动任务线 + 触屏折叠提示。内容签名无变化则跳过。 */
   private renderQuestHud(): void {
     const touch = document.body.classList.contains('touch');
     const shown = touch ? this.lines.slice(0, 1) : this.lines;
@@ -85,11 +91,14 @@ export class HudController {
     if (touch && this.lines.length > shown.length) {
       parts.push(`<div class="qmore" title="任务面板查看全部">共 ${this.lines.length} 条任务线 · 打开任务面板查看</div>`);
     }
+    const key = parts.join('|');
+    if (key === this.lastKey) return;
+    this.lastKey = key;
     if (parts.length === 0) {
       this.questHud.classList.add('hidden');
       return;
     }
-    this.questHud.innerHTML = parts.join('');
+    this.questHud.innerHTML = key;
     this.questHud.classList.remove('hidden');
   }
 }

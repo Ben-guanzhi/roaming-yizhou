@@ -10,7 +10,10 @@ import type { InteractionRegistry } from '../interactions/registry';
 import { UIRegistry } from '../ui/registry';
 
 export interface SceneModule {
-  readonly id: string;
+  /** 稳定英文 id（QUESTS/音频 profile/存档键引用，永不改文案） */
+  readonly sceneKey: string;
+  /** 中文标题（仅加载文案展示） */
+  readonly title: string;
   readonly scene: THREE.Scene;
   /** 交互注册表（场景可交互时提供；只读语义） */
   readonly interactions?: InteractionRegistry;
@@ -104,7 +107,7 @@ export class SceneManager {
     if (this.loading) return;
     this.loading = true;
     try {
-      opts.text(`正在前往「${mod.id}」…`);
+      opts.text(`正在前往「${mod.title}」…`);
       await this.disposeCurrent();
       // 让出一帧，加载界面得以呈现（GPU 上传等异步资源的钩子由场景内部 await）
       await new Promise((r) => requestAnimationFrame(r));

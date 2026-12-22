@@ -6,6 +6,7 @@ import type { Player } from './player';
 
 export class OrbitCamera {
   private target = new THREE.Vector3();
+  private off = new THREE.Vector3();
   private yaw = 0;
   private pitch = 0.55;
   private dist = 9;
@@ -24,12 +25,13 @@ export class OrbitCamera {
   update(player: Player, dt: number): void {
     this.target.lerp(player.position, Math.min(1, dt * 8));
     const cp = Math.cos(this.pitch);
-    const off = new THREE.Vector3(
+    // 偏移向量复用（每帧零分配）
+    this.off.set(
       Math.sin(this.yaw) * cp * this.dist,
       Math.sin(this.pitch) * this.dist + 1.2,
       Math.cos(this.yaw) * cp * this.dist,
     );
-    this.cam.position.copy(this.target).add(off);
+    this.cam.position.copy(this.target).add(this.off);
     this.cam.lookAt(this.target.x, this.target.y + 1.2, this.target.z);
   }
 }

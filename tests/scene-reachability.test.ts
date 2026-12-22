@@ -145,3 +145,24 @@ describe('场景可达性：出生点可达且所有交互点可触发', () => {
     });
   }
 });
+
+/**
+ * 资源释放回归（P2-1）：dispose 后场景不得残留任何子节点 / 碰撞体 / 交互点。
+ * 历史缺陷：场景各自为政的 dispose 漏掉部分几何或碰撞体，切场景后内存与
+ * 碰撞体累积。基类 disposeCore 模板统一释放，本测试把「切场景零残留」钉死。
+ */
+describe('场景释放：dispose 后零残留', () => {
+  for (const { name, make } of CASES) {
+    it(`${name}：dispose 后场景清空、碰撞与交互归零`, () => {
+      const scene = make();
+      const spawn = { x: 0, z: 0 };
+      const colliders: Collider[] = [];
+      scene.create(makeCtx(scene, spawn, colliders) as never);
+      expect(colliders.length).toBeGreaterThan(0);
+      scene.dispose(makeCtx(scene, spawn, colliders) as never);
+      expect(scene.scene.children.length, `${name} dispose 后残留子节点`).toBe(0);
+      expect(colliders.length, `${name} dispose 后残留碰撞体`).toBe(0);
+      expect(scene.interactions.defsOf().length, `${name} dispose 后残留交互点`).toBe(0);
+    });
+  }
+});

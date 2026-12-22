@@ -19,8 +19,7 @@ import { HudController } from './ui/hud';
 import { QuestPanelController } from './ui/questPanel';
 import { PauseController, PhotoMode } from './ui/pause';
 import { QuestEngine } from './interactions/quests';
-import type { QuestDef } from './interactions/quests';
-import { DIALOGS } from './data/npc';
+import type { QuestDef, QuestStepType } from './interactions/quests';
 import { QUESTS } from './data/quests';
 import { sceneTitle } from './data/scenes';
 import { SipailouScene } from './scenes/sipailou';
@@ -29,8 +28,8 @@ import { XiajianScene } from './scenes/xiajian';
 import { MarketScene } from './scenes/market';
 import { FolkGameUI } from './ui/folkgame';
 import type { SceneModule } from './core/sceneManager';
-import type { InteractionRegistry } from './interactions/registry';
-import { COLLECT_INFO } from './data/npc';
+import type { InteractionRegistry, InteractResult } from './interactions/registry';
+import type { InteractDef } from './core/types';
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 
@@ -327,50 +326,54 @@ class Game {
     this.runInteract(def);
   }
 
-  /** 交互策略分发（数据驱动：kind → 处理逻辑，不逐点复制）。 */
-  private runInteract(def: { id: string; kind: string; data?: Record<string, unknown> }): void {
+  /**
+   * 交互执行（P2-2）：策略层在场景注册表里（数据驱动：kind → handler），
+   * main 只按 handler 产出的 InteractResult 执行模态 / 进度 / 存档。
+   */
+  private runInteract(def: InteractDef): void {
     this.audio.interact();
-    switch (def.kind) {
-      case 'npc': {
-        const data = DIALOGS[def.id];
-        if (!data) return;
-        if (!this.progress.visited.includes(def.id)) this.progress.visited.push(def.id);
-        this.dialog.open(data, () => {
-          this.afterDialog('talk', def.id);
+    const scene = this.manager.module as InteractiveScene | null;
+    scene?.interactions.trigger(
+      def,
+      { def, sceneId: this.currentSceneId },
+      (result) => this.handleInteractResult(result),
+    );
+  }
+
+  /** 策略产出执行：对话 / 打卡 / 小游戏 / 竹筏。 */
+  private handleInteractResult(result: InteractResult): void {
+    switch (result.kind) {
+      case 'dialog': {
+        const { data, step } = result;
+        if (step.type === 'talk' && !this.progress.visited.includes(step.target)) {
+          this.progress.visited.push(step.target);
+        }
+        if (step.type === 'collect' && !this.progress.collected.includes(step.target)) {
+          this.progress.collected.push(step.target);
+        }
+        this.dialog.open(data, (matched) => {
+          this.afterDialog(step.type as QuestStepType, step.target, matched);
         });
         break;
       }
       case 'checkin': {
-        if (!this.progress.checkins.includes(def.id)) this.progress.checkins.push(def.id);
+        if (!this.progress.checkins.includes(result.id)) this.progress.checkins.push(result.id);
         this.persist();
-        this.hud.showQuestDone(`已打卡：${CHECKIN_LABELS[def.id] ?? def.id}`);
+        this.hud.showQuestDone(`已打卡：${CHECKIN_LABELS[result.id] ?? result.id}`);
         break;
       }
-      case 'collect': {
-        const info = COLLECT_INFO[def.id];
-        if (!info) return;
-        if (!this.progress.collected.includes(def.id)) this.progress.collected.push(def.id);
-        this.dialog.open(
-          { mode: 'sequence', lines: [{ speaker: info.name, text: info.flavor }] },
-          () => {
-            this.afterDialog('collect', def.id);
-          },
-        );
-        break;
-      }
-      case 'perform': {
-        const data = DIALOGS[`stage_${this.currentSceneId}`];
-        if (!data) return;
-        this.dialog.open(data, (matched) => {
-          this.afterDialog('perform', 'stage', matched);
-        });
-        break;
-      }
-      case 'song': {
-        const data = DIALOGS[`stage_${this.currentSceneId}`];
-        if (!data) return;
-        this.dialog.open(data, (matched) => {
-          this.afterDialog('song', 'stage', matched);
+      case 'folkgame': {
+        const { game, target } = result;
+        this.folkGame.open(game, (won) => {
+          if (!won) {
+            this.hud.showQuestDone('再试一次，圩日不散场。');
+            return;
+          }
+          if (!this.progress.folkGames.includes(target)) {
+            this.progress.folkGames.push(target);
+          }
+          this.persist();
+          this.afterDialog('folkgame', target);
         });
         break;
       }
@@ -380,29 +383,11 @@ class Game {
         else scene.boardRaft?.();
         break;
       }
-      case 'folkgame': {
-        const data = def.data as { game: 'toss' | 'rhythm' | 'memory'; questTarget: string } | undefined;
-        if (!data) return;
-        this.folkGame.open(data.game, (won) => {
-          if (!won) {
-            this.hud.showQuestDone('再试一次，圩日不散场。');
-            return;
-          }
-          if (!this.progress.folkGames.includes(data.questTarget)) {
-            this.progress.folkGames.push(data.questTarget);
-          }
-          this.persist();
-          this.afterDialog('folkgame', data.questTarget);
-        });
-        break;
-      }
-      default:
-        break;
     }
   }
 
   /** 对话结束后的任务推进与奖励：一次事件可推进多条可消费任务线（含跨场景线）。 */
-  private afterDialog(stepType: 'talk' | 'collect' | 'perform' | 'song' | 'folkgame', target: string, matched = true): void {
+  private afterDialog(stepType: QuestStepType, target: string, matched = true): void {
     // 选项对话选错（matched=false）：不推进任何任务线（清单：选错顺序不完成任务）
     if (!QuestEngine.shouldAdvance(matched)) return;
     // 先记录完成态，再统一上报，便于检测「本次事件收官的任务线」
