@@ -44,6 +44,7 @@ npm run dev
 | `TOKEN_TTL_HOURS` | `720` | 登录有效期 |
 | `MIN_PASSWORD_LEN` | `6` | 密码最小长度 |
 | `STATIC_DIR` | 空 | 设置后托管前端 dist（生产用） |
+| `TRUSTED_PROXIES` | 空 | 可信反向代理 CIDR/IP 列表；仅这些直连方的 `X-Forwarded-For` 被采信（从右向左取首个不可信 IP） |
 
 ## 部署（VPS / 云）
 
@@ -59,8 +60,10 @@ docker compose up -d --build      # 构建并启动（:8080）
 
 - 密码 scrypt（N=32768, r=8, p=1）+ 随机盐；数据库不存明文。
 - 令牌只存哈希；登出/注销立即失效；改密会话失效由删会话保证。
-- 登录/注册按 IP 限流（默认 10 次/分钟，进程内固定窗口）。
-- SQL 全部参数化；CORS 白名单；JSON 请求体未知字段拒绝；存档上限 1MB。
+- 登录/注册按 IP 限流（默认 10 次/分钟），存档写入按用户限流（120 次/分钟），
+  注销密码再认证按用户限流（5 次/分钟，防令牌泄露后暴力猜密码）；均为进程内固定窗口。
+- SQL 全部参数化；CORS 白名单；JSON 请求体未知字段/尾随内容拒绝、请求体超限 413；存档上限 1MB。
+- 云存档写冲突保护：已有存档必须携带匹配的 `baseVersion`，`-1`/缺省不能覆盖已有存档（409 返回服务端当前版本）。
 - 生产必须 HTTPS（Caddy/Nginx 终结）；`DELETE /account` 前端二次确认。
 
 ## API 一览
@@ -72,8 +75,8 @@ docker compose up -d --build      # 构建并启动（:8080）
 | POST | `/api/v1/auth/logout` | 需 Bearer；作废当前令牌 |
 | GET | `/api/v1/auth/me` | 当前用户 |
 | GET | `/api/v1/progress` | 云存档（无则 404） |
-| PUT | `/api/v1/progress` | `{data,baseUpdatedAt?}`；基线过期返回 409 + 服务端版本 |
-| DELETE | `/api/v1/account` | 注销账号 |
+| PUT | `/api/v1/progress` | `{data,baseVersion?}`；无存档时 `baseVersion` 须为 `-1`，已有存档须等于当前版本，否则 409 + 服务端当前数据/版本 |
+| DELETE | `/api/v1/account` | 注销账号（需密码再认证；按用户限流 5 次/分钟） |
 
 ## 测试
 

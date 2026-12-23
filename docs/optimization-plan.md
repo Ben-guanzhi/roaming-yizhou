@@ -161,6 +161,21 @@
 
 **验收（已实测）**：前端 `tsc --noEmit` 零错误 + 13 文件 / 91 用例全绿；服务端 `go build` + `go vet` + `go test ./...` 全绿（新增 4 项 API 回归）。
 
+### 阶段 5：交互链路收编 + 任务链路可测（2026-12-23）✅ 已完成
+
+问题：策略层只产出 `InteractResult`，「结果 → 进度 → 任务」仍在 `main.ts` 的 switch 里，单测触及不到；打卡分支因此漏掉 `checkin` 上报（`longji-tour` 第 4 步必然卡死）。同时 `npc-terraces` / `stage_longji` 数据缺失时策略返回 `undefined`，交互点静默无反应。
+
+1. `src/interactions/dispatch.ts`：`dispatchInteractResult(result, env)` 成为生产与单测共用的唯一执行入口；宿主只提供模态与副作用（`InteractEnvironment`），main 的 switch 删除 ✅
+2. 打卡补齐 `checkin` 步骤上报；小游戏失败走独立 `onFolkGameFailed`，不写进度 ✅
+3. `tests/quest-wiring.test.ts`（4 项）：真实场景实例 → 真实策略 → dispatch → 任务推进；含「每条任务线每步都有生产路径可达的交互点与数据」扫描（talk/collect/checkin/folkgame/perform/song）。变异验证：删打卡上报、改 DIALOGS 键名，用例均变红 ✅
+4. 模态判定统一：主循环与 `handleConfirm` 共用 `anyModalOpen()`（任务面板/账号面板打开时零位移，实测）；暂停时冻结 `manager.update`（竹筏/NPC/云不再漂移）✅
+5. 死代码清理：`registerHandler`、`getPlayerColliders`、`PauseController.yieldToQuest`、`isPauseBlocking` ✅
+6. CI：`go vet` 原先跑在仓库根（无 go.mod）必失败；改 `working-directory: server` 并补 `go build ./...` ✅
+7. 服务端 `http.Server` 补 `ReadTimeout/WriteTimeout/IdleTimeout`（原仅 `ReadHeaderTimeout`）✅
+8. 文档：README 场景表/印记总数 6→7、文化审核清单、MANUAL_CHECKLIST 新增 WP3（龙胜梯田）专项 ✅
+
+**验收（已实测）**：`tsc --noEmit` 零错误；前端 19 文件 / 146 用例全绿；服务端 `go vet` + `go build` + `go test ./...` 全绿；`vite build` 通过；浏览器实测 longji：阿姐对话推进 `questSteps['longji-tour']=1` 并落盘、舞台对答三选项、观景台打卡写入 `checkin-terrace`、任务面板打开时按 A 零位移；`[perf] longji · drawCalls=26`，场景往返后 drawCalls/triangles 不增长。
+
 ---
 
 ## 4. 风险与决策点

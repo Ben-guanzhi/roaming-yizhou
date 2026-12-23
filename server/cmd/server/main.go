@@ -17,11 +17,11 @@ import (
 	"roamingyizhou/server/internal/store"
 )
 
-// apiHandler 组装 API 与（可选）静态托管。
-func apiHandler(cfg config.Config, st *store.Store) http.Handler {
+// apiHandler 组装 API 与（可选）静态托管，返回服务对象以便优雅关闭。
+func apiHandler(cfg config.Config, st *store.Store) (*api.Server, http.Handler) {
 	s := api.New(cfg, st)
 	s.HandleStatic(cfg.StaticDir)
-	return s.Handler()
+	return s, s.Handler()
 }
 
 func main() {
@@ -37,10 +37,16 @@ func main() {
 	}
 	defer st.Close()
 
+	apiSrv, handler := apiHandler(cfg, st)
+	defer apiSrv.Close()
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           apiHandler(cfg, st),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		// 请求体上限在前端中间件把控；这里补超时，避免慢连接长期占用 goroutine
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 30 * time.Second,
+		IdleTimeout:  60 * time.Second,
 	}
 
 	go func() {

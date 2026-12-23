@@ -12,6 +12,19 @@ export interface FolkAudio {
 }
 
 
+/** 键盘事件 → 节奏键（仅当落在配置序列中；大小写不敏感）。 */
+export function rhythmKeyOf(key: string, sequence: readonly string[]): string | null {
+  const k = key.toUpperCase();
+  return sequence.includes(k) ? k : null;
+}
+
+/** 键盘事件 → 色线序号（'1'..'N'，N = colors）。 */
+export function memoryColorOf(key: string, colors: number): number | null {
+  if (key.length !== 1) return null;
+  const idx = key.charCodeAt(0) - '1'.charCodeAt(0);
+  return idx >= 0 && idx < colors ? idx : null;
+}
+
 export class FolkGameUI {
   private overlay: HTMLElement;
   private lane: HTMLElement;
@@ -68,12 +81,6 @@ export class FolkGameUI {
     this.clearMemoryTimers();
     this.overlay.classList.add('hidden');
     this.stopLoop();
-  }
-
-  dispose(): void {
-    this.close();
-    document.removeEventListener('keydown', this.onKey);
-    this.overlay.remove();
   }
 
   // ---- 抛绣球 ----
@@ -152,7 +159,8 @@ export class FolkGameUI {
 
   private setupRhythm(): void {
     this.lane.innerHTML = `<div class="fg-seq">${RHYTHM_CFG.sequence.map((k) => `<span class="fg-key" data-k="${k}">${k}</span>`).join('')}</div>`;
-    const keys = ['A', 'S', 'D', 'F'];
+    // 按钮集合由配置驱动（与键盘判定共用同一数据表，避免硬编码脱节）
+    const keys = Array.from(new Set(RHYTHM_CFG.sequence));
     for (const k of keys) {
       const btn = document.createElement('button');
       btn.className = 'fg-big';
@@ -306,16 +314,16 @@ export class FolkGameUI {
   }
 
   private onKey = (e: KeyboardEvent): void => {
-    if (!this.isActive) return;
+    if (!this.isActive || e.repeat) return; // OS 长按重复不得连投/连击
     if (this.kind === 'toss' && (e.code === 'Space' || e.key === ' ')) {
       e.preventDefault();
       this.dropBall();
     } else if (this.kind === 'rhythm') {
-      const k = e.key.toUpperCase();
-      if (['A', 'S', 'D', 'F'].includes(k)) this.rhythmHit(k);
+      const k = rhythmKeyOf(e.key, RHYTHM_CFG.sequence);
+      if (k) this.rhythmHit(k);
     } else if (this.kind === 'memory') {
-      const idx = ['1', '2', '3', '4'].indexOf(e.key);
-      if (idx >= 0) this.memoryInput(idx);
+      const idx = memoryColorOf(e.key, MEMORY_CFG.colors);
+      if (idx !== null) this.memoryInput(idx);
     }
   };
 }

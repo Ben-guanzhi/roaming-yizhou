@@ -117,6 +117,13 @@ func TestProgressConflictVersion(t *testing.T) {
 	if _, _, err := st.PutProgress(u2.ID, `{"x":1}`, 0); err != ErrConflict {
 		t.Fatalf("无存档带基线应 ErrConflict，得到 %v", err)
 	}
+	// 已有存档但基线未知（-1 / 其他负数）→ 冲突，不得静默覆盖其他设备的存档
+	if _, _, err := st.PutProgress(u.ID, `{"v":2}`, -1); err != ErrConflict {
+		t.Fatalf("已有存档 + 基线 -1 应 ErrConflict，得到 %v", err)
+	}
+	if _, _, err := st.PutProgress(u.ID, `{"v":2}`, -5); err != ErrConflict {
+		t.Fatalf("已有存档 + 负基线应 ErrConflict，得到 %v", err)
+	}
 	// 正确基线 → 成功且版本 +1
 	if _, _, err := st.PutProgress(u.ID, `{"v":3}`, 0); err != nil {
 		t.Fatalf("正确基线: %v", err)
@@ -124,6 +131,26 @@ func TestProgressConflictVersion(t *testing.T) {
 	_, _, ver, _ := st.GetProgress(u.ID)
 	if ver != 1 {
 		t.Fatalf("版本应为 1，得到 %d", ver)
+	}
+}
+
+// 回归：创建新会话时顺手清理已过期会话，过期令牌行不再无限累积。
+func TestCreateSessionCleansExpired(t *testing.T) {
+	st := openTestStore(t)
+	u, _ := st.CreateUser("会话清理", "h")
+	expired, err := st.CreateSession(u.ID, -time.Hour)
+	if err != nil || expired == "" {
+		t.Fatalf("创建过期会话: %v", err)
+	}
+	if _, err := st.CreateSession(u.ID, time.Hour); err != nil {
+		t.Fatalf("创建有效会话: %v", err)
+	}
+	var n int
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE user_id = ?`, u.ID).Scan(&n); err != nil {
+		t.Fatalf("count sessions: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("过期会话应被清理，剩余会话数应为 1，得到 %d", n)
 	}
 }
 

@@ -96,7 +96,7 @@ export class AudioFX {
  * 三个场景各一套音色：四牌楼=街市鼓点与锣，怀远=水岸拨弦，下枧河=河谷山歌与流水。
  * 音量与音效分离（master gain 很小），可被 soundOn 整体开关。
  */
-export type AmbientProfile = 'sipailou' | 'huaiyuan' | 'xiajian' | 'market';
+export type AmbientProfile = 'sipailou' | 'huaiyuan' | 'xiajian' | 'market' | 'longji';
 
 const PENTATONIC = [523, 587, 659, 784, 880]; // C D E G A 五声
 const PENTATONIC_LOW = [392, 440, 523, 587, 659];
@@ -154,7 +154,7 @@ export class AmbientMusic {
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.value = this.profile === 'sipailou' ? 65 : this.profile === 'huaiyuan' ? 98 : this.profile === 'market' ? 73 : 82;
+      osc.frequency.value = this.profile === 'sipailou' ? 65 : this.profile === 'huaiyuan' ? 98 : this.profile === 'market' ? 73 : this.profile === 'longji' ? 88 : 82;
       g.gain.value = 0.012;
       osc.connect(g);
       g.connect(this.master);

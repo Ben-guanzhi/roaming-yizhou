@@ -72,6 +72,7 @@ export class SipailouScene extends SceneBase {
     this.registerInteractions();
     // 出生点在牌楼南侧的路上：相机在身后，正对牌楼与南门街景，开局视野不被屋顶遮住。
     ctx.player.teleport(0, 22);
+    ctx.player.setWorldBounds({ minX: -55, maxX: 55, minZ: -55, maxZ: 55 });
   }
 
   update(_dt: number): void {

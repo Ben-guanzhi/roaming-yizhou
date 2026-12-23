@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { Renderer, isWebGLAvailable } from './core/renderer';
 import { SceneManager } from './core/sceneManager';
 import { loadProgress, saveProgress, clearProgress, type ProgressData } from './core/persistence';
-import { CloudClient, mergeProgress, API_BASE } from './core/cloud';
+import { CloudClient, mergeProgress, overwriteCloudProgress, API_BASE } from './core/cloud';
 import { AccountPanel } from './ui/account';
 import { AudioFX, AmbientMusic } from './core/audio';
 import { Player } from './player/player';
@@ -20,12 +20,15 @@ import { QuestPanelController } from './ui/questPanel';
 import { PauseController, PhotoMode } from './ui/pause';
 import { QuestEngine } from './interactions/quests';
 import type { QuestDef, QuestStepType } from './interactions/quests';
+import { dispatchInteractResult, type InteractEnvironment, type QuestAdvance } from './interactions/dispatch';
 import { QUESTS } from './data/quests';
+import type { DialogData } from './data/npc';
 import { sceneTitle } from './data/scenes';
 import { SipailouScene } from './scenes/sipailou';
 import { HuaiyuanScene } from './scenes/huaiyuan';
 import { XiajianScene } from './scenes/xiajian';
 import { MarketScene } from './scenes/market';
+import { LongjiScene } from './scenes/longji';
 import { FolkGameUI } from './ui/folkgame';
 import type { SceneModule } from './core/sceneManager';
 import type { InteractionRegistry, InteractResult } from './interactions/registry';
@@ -33,10 +36,15 @@ import type { InteractDef } from './core/types';
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 
-/** 运行时错误兜底：把异常显示到页面上，避免「纯蓝屏」无法定位。 */
+/** 是否已完成启动（启动期错误显示全屏兜底；运行期错误只记控制台，不遮死游戏）。 */
+let booted = false;
+
+/** 启动期错误兜底：把异常显示到页面上，避免「纯蓝屏」无法定位。 */
 function showFatal(err: unknown): void {
+  if (document.getElementById('fatal-overlay')) return;
   const root = document.getElementById('ui-root');
   const box = document.createElement('div');
+  box.id = 'fatal-overlay';
   box.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#fdf6e8;color:#8a2a1a;' +
     'font:14px/1.6 monospace;padding:32px;overflow:auto;';
   const msg = err instanceof Error ? `${err.message}\n\n${(err.stack ?? '').split('\n').slice(0, 6).join('\n')}` : String(err);
@@ -45,8 +53,14 @@ function showFatal(err: unknown): void {
   (root ?? document.body).appendChild(box);
 }
 
-window.addEventListener('error', (e) => showFatal(e.error ?? e.message), true);
-window.addEventListener('unhandledrejection', (e) => showFatal(e.reason));
+window.addEventListener('error', (e) => {
+  if (booted) { console.error('[runtime error]', e.error ?? e.message); return; }
+  showFatal(e.error ?? e.message);
+}, true);
+window.addEventListener('unhandledrejection', (e) => {
+  if (booted) { console.error('[unhandledrejection]', e.reason); return; }
+  showFatal(e.reason);
+});
 
 /** 场景共有的交互注册表访问接口（不依赖具体场景类）。 */
 interface InteractiveScene {
@@ -86,9 +100,10 @@ const CHECKIN_LABELS: Record<string, string> = {
   wharf: '古码头',
   village: '流河寨',
   'checkin-gate': '圩日牌坊',
+  'checkin-terrace': '梯田观景台',
 };
 
-class Game {
+class Game implements InteractEnvironment {
   private renderer: Renderer;
   /** 必须在 buildUIDOM 之后创建（依赖 #menu 等节点），故不放字段初始化器。 */
   private ui!: UIRegistry;
@@ -103,8 +118,9 @@ class Game {
   private ambient = new AmbientMusic();
   /** 必须在 buildUIDOM 之后创建：构造函数向 #ui-root 追加覆盖层，早于 buildUIDOM 会被 innerHTML 清掉。 */
   private folkGame!: FolkGameUI;
-  private quests: QuestEngine;
-  private progress = loadProgress();
+  /** 游戏进度与任务引擎：dispatch（InteractEnvironment）直接读写，故为公开字段。 */
+  readonly quests: QuestEngine;
+  progress: ProgressData = loadProgress();
   private manager: SceneManager;
   private dialog: DialogController;
   private hud: HudController;
@@ -121,6 +137,9 @@ class Game {
   private account: AccountPanel;
   /** 上次与云端同步到的服务器版本号（冲突检测基线；-1 = 还没有云端版本） */
   private lastCloudVersion = -1;
+  /** HUD 任务线版本号：仅在进度/场景变化时重算（避免每帧分配与拼串） */
+  private hudRev = 1;
+  private lastHudRev = 0;
 
   constructor() {
     if (!isWebGLAvailable()) failWebGL();
@@ -138,9 +157,11 @@ class Game {
       onInteract: () => this.handleConfirm(),
       onMenu: () => this.handleEsc(),
       onPhoto: () => this.togglePhoto(),
+      // 菜单/模态打开时冻结指针视角与滚轮（拍照模式不冻结，允许自由观察）
+      isBlocked: () => this.uiBlocksPointer(),
     });
 
-    this.dialog = new DialogController($('#dialog-overlay'));
+    this.dialog = new DialogController($('#dialog-overlay'), () => this.account.close());
     this.hud = new HudController(() => this.handleConfirm());
     this.questPanel = new QuestPanelController();
     this.pause = new PauseController({
@@ -181,7 +202,8 @@ class Game {
           const s = mode === 'login'
             ? await this.cloud.login(username, password)
             : await this.cloud.register(username, password);
-          await this.pullCloud();
+          // 登录本身已成功：拉取失败不当作登录失败（基线保持 -1，后续推送由服务端冲突保护）
+          await this.pullCloud().catch(() => {});
           this.menu.syncState(this.progress, s);
           this.account.refreshUser(s.user);
           return null;
@@ -199,14 +221,18 @@ class Game {
         await this.cloud.deleteAccount(password);
         this.lastCloudVersion = -1;
         clearProgress();
-        this.progress = loadProgress();
+        this.setProgress(loadProgress());
         this.applySettings();
         this.menu.syncState(this.progress, null);
         this.account.refreshUser(null);
       },
       onSync: async () => {
         const before = this.lastCloudVersion;
-        await this.pullCloud();
+        try {
+          await this.pullCloud();
+        } catch (e) {
+          return `同步失败：${(e as Error).message}`;
+        }
         if (before === -1 && this.lastCloudVersion === -1) return '云端还没有存档，先玩一会儿再同步。';
         return `已同步（云端版本 v${Math.max(0, this.lastCloudVersion)}）`;
       },
@@ -237,8 +263,8 @@ class Game {
 
     if (this.manager.playing) {
       this.camera.setOrbit(this.input.cameraYaw, this.input.cameraPitch, this.input.cameraDist);
-      const blocked = this.pause.isOpen || this.dialog.isOpen || this.photo.isActive || this.folkGame.isActive;
-      if (!blocked) {
+      // 与 handleConfirm 同一份模态判定：任务面板/账号面板打开时同样冻结移动
+      if (!this.anyModalOpen()) {
         if (this.player.isOnRaft) {
           // 竹筏载具：横向输入交给场景，移动由场景 update 驱动
           const scene = this.manager.module as unknown as InteractiveScene | null;
@@ -247,10 +273,14 @@ class Game {
           this.player.update(this.input.composeMove(), this.input.cameraYaw, dt);
         }
       }
-      this.manager.update(dt);
+      // 暂停时冻结世界（竹筏漂流 / NPC / 云漂移），否则暂停里画面仍在走
+      if (!this.pause.isOpen) this.manager.update(dt);
       this.camera.update(this.player, dt);
       this.updateInteractionHud();
-      this.updateQuestHud();
+      if (this.hudRev !== this.lastHudRev) {
+        this.lastHudRev = this.hudRev;
+        this.updateQuestHud();
+      }
     }
     const scene = this.manager.scene;
     if (scene) this.renderer.render(scene, this.manager.camera3d);
@@ -307,6 +337,12 @@ class Game {
       || this.dialog.isOpen || this.pause.isOpen || this.photo.isActive;
   }
 
+  /** 指针/滚轮是否应冻结：未进入场景或非拍照模态打开时冻结（拍照模式保留自由视角）。 */
+  private uiBlocksPointer(): boolean {
+    return !this.manager.playing || this.account.isOpen || this.questPanel.isOpen
+      || this.folkGame.isActive || this.dialog.isOpen || this.pause.isOpen;
+  }
+
   /** E / 空格 / 交互按钮的统一确认入口：按当前模态分派。 */
   private handleConfirm(): void {
     if (!this.manager.playing) return;
@@ -343,85 +379,64 @@ class Game {
     );
   }
 
-  /** 策略产出执行：对话 / 打卡 / 小游戏 / 竹筏。 */
+  /** 策略产出执行：进度写入与任务上报统一走 dispatch（单测覆盖同一入口）。 */
   private handleInteractResult(result: InteractResult): void {
-    switch (result.kind) {
-      case 'dialog': {
-        const { data, step } = result;
-        if (step.type === 'talk' && !this.progress.visited.includes(step.target)) {
-          this.progress.visited.push(step.target);
-        }
-        if (step.type === 'collect' && !this.progress.collected.includes(step.target)) {
-          this.progress.collected.push(step.target);
-        }
-        this.dialog.open(data, (matched) => {
-          this.afterDialog(step.type as QuestStepType, step.target, matched);
-        });
-        break;
-      }
-      case 'checkin': {
-        if (!this.progress.checkins.includes(result.id)) this.progress.checkins.push(result.id);
-        this.persist();
-        this.hud.showQuestDone(`已打卡：${CHECKIN_LABELS[result.id] ?? result.id}`);
-        break;
-      }
-      case 'folkgame': {
-        const { game, target } = result;
-        this.folkGame.open(game, (won) => {
-          if (!won) {
-            this.hud.showQuestDone('再试一次，圩日不散场。');
-            return;
-          }
-          if (!this.progress.folkGames.includes(target)) {
-            this.progress.folkGames.push(target);
-          }
-          this.persist();
-          this.afterDialog('folkgame', target);
-        });
-        break;
-      }
-      case 'raft': {
-        const scene = this.manager.module as unknown as InteractiveScene;
-        if (this.player.isOnRaft) scene.leaveRaft?.();
-        else scene.boardRaft?.();
-        break;
-      }
-    }
+    dispatchInteractResult(result, this);
   }
 
-  /** 对话结束后的任务推进与奖励：一次事件可推进多条可消费任务线（含跨场景线）。 */
-  private afterDialog(stepType: QuestStepType, target: string, matched = true): void {
-    // 选项对话选错（matched=false）：不推进任何任务线（清单：选错顺序不完成任务）
-    if (!QuestEngine.shouldAdvance(matched)) return;
-    // 先记录完成态，再统一上报，便于检测「本次事件收官的任务线」
-    const wasCompleted = new Map<string, boolean>();
-    let advanced = false;
-    for (const quest of Object.values(QUESTS)) {
-      wasCompleted.set(quest.id, this.quests.isCompleted(quest.id));
-      const before = this.quests.currentStepOf(quest.id);
-      const after = this.quests.report(quest.id, quest, stepType, target, this.currentSceneId);
-      if (after > before) advanced = true;
-    }
+  // ---- InteractEnvironment 实现 ----
+
+  activeSceneId(): string {
+    return this.currentSceneId;
+  }
+
+  openDialog(data: DialogData, onDone: (matched?: boolean) => void): void {
+    this.dialog.open(data, onDone);
+  }
+
+  openFolkGame(game: 'toss' | 'rhythm' | 'memory', onDone: (won: boolean) => void): void {
+    this.folkGame.open(game, onDone);
+  }
+
+  toggleRaft(): void {
+    const scene = this.manager.module as unknown as InteractiveScene;
+    if (this.player.isOnRaft) scene.leaveRaft?.();
+    else scene.boardRaft?.();
+  }
+
+  onCheckin(id: string): void {
+    this.hud.showQuestDone(`已打卡：${CHECKIN_LABELS[id] ?? id}`);
+  }
+
+  onFolkGameFailed(): void {
+    this.hud.showQuestDone('再试一次，圩日不散场。');
+  }
+
+  /** 一次事件已写入进度：刷新 HUD、存档、按事件类型播音效，收官任务线报喜。 */
+  onAdvanced(stepType: QuestStepType, advance: QuestAdvance): void {
+    this.hudRev++;
     this.persist();
     if (stepType === 'perform') this.audio.luandrum();
-    if (advanced) this.audio.collect();
-    // 多线并行：一次事件可能同时收官多条线，逐条报喜
-    const doneRewards = Object.values(QUESTS)
-      .filter((q) => this.quests.isCompleted(q.id) && !wasCompleted.get(q.id))
-      .map((q) => q.reward);
-    if (doneRewards.length) {
+    if (advance.advanced) this.audio.collect();
+    if (advance.completed.length) {
       this.audio.questDone();
-      this.hud.showQuestDone(doneRewards.join('；'));
+      this.hud.showQuestDone(advance.completed.map((q) => q.reward).join('；'));
     }
   }
 
-  /** 拉取云端进度并与本地合并（并集策略，跨设备不丢进度），再把并集写回云端。 */
+  /**
+   * 拉取云端进度并与本地合并（并集策略，跨设备不丢进度），再把并集写回云端。
+   * 仅 404（云端无存档）视为「无基线」；网络/认证错误向上抛出，不冒充无存档。
+   */
   private async pullCloud(): Promise<void> {
     const cp = await this.cloud.getProgress();
-    if (!cp || !cp.data) return;
+    if (!cp || !cp.data) {
+      this.lastCloudVersion = -1;
+      return;
+    }
     try {
       const remote = JSON.parse(cp.data) as ProgressData;
-      this.progress = mergeProgress(this.progress, remote);
+      this.setProgress(mergeProgress(this.progress, remote));
       saveProgress(this.progress);
       this.lastCloudVersion = cp.version;
       this.applySettings();
@@ -435,7 +450,7 @@ class Game {
         // 云端在拉取后又被其他设备更新：再合并一次，写回本地，不再递归回写
         if (!res.server.data) return;
         const server = JSON.parse(res.server.data) as ProgressData;
-        this.progress = mergeProgress(this.progress, server);
+        this.setProgress(mergeProgress(this.progress, server));
         saveProgress(this.progress);
         this.lastCloudVersion = res.server.version;
         this.applySettings();
@@ -444,6 +459,13 @@ class Game {
     } catch {
       /* 云存档损坏则忽略，保留本地 */
     }
+  }
+
+  /** 替换进度对象并同步任务引擎（QuestEngine 持有对象引用，不能继续指向游离对象）。 */
+  private setProgress(p: ProgressData): void {
+    this.progress = p;
+    this.quests.setProgress(p);
+    this.hudRev++;
   }
 
   /** 把 progress 里的设置应用到音频/渲染器/菜单按钮（云端拉取、清空、冲突合并后统一调用）。 */
@@ -466,7 +488,7 @@ class Game {
       if (!res.server.data) return;
       try {
         const remote = JSON.parse(res.server.data) as ProgressData;
-        this.progress = mergeProgress(this.progress, remote);
+        this.setProgress(mergeProgress(this.progress, remote));
         this.lastCloudVersion = res.server.version;
         saveProgress(this.progress);
         this.applySettings();
@@ -476,7 +498,7 @@ class Game {
           if (res2.ok) { this.lastCloudVersion = res2.version; }
           else if (res2.server.data) {
             const server2 = JSON.parse(res2.server.data) as ProgressData;
-            this.progress = mergeProgress(this.progress, server2);
+            this.setProgress(mergeProgress(this.progress, server2));
             saveProgress(this.progress);
             this.lastCloudVersion = res2.server.version;
             this.applySettings();
@@ -523,9 +545,16 @@ class Game {
 
   private clearProgress(): void {
     clearProgress();
-    this.progress = loadProgress();
+    this.setProgress(loadProgress());
     this.applySettings();
     this.menu.syncState(this.progress);
+    if (!this.cloud.session) return;
+    // 已登录：清空也要落到云端，否则刷新后自动拉取会把旧进度合并回来。
+    // 基线未知（-1）或过期时 overwriteCloudProgress 会借服务端 409 返回的版本再推一次。
+    const snapshot = this.progress;
+    void overwriteCloudProgress(this.cloud, snapshot, this.lastCloudVersion)
+      .then((v) => { if (v !== null) this.lastCloudVersion = v; })
+      .catch(() => { /* 离线：本地已清空；联网后同步前云端旧档仍可能被拉回 */ });
   }
 
   private loadingUI() {
@@ -544,6 +573,7 @@ class Game {
     this.ui.showLoading('正在前往…');
     const scene = this.buildScene(id);
     this.currentSceneId = id;
+    this.hudRev++;
     this.statFrames = 0;
     this.statLogged = false;
     this.manager.bindRuntime(this.player, this.ui, this.quests, this.hud);
@@ -554,7 +584,7 @@ class Game {
     // 场景环境音乐（与音效开关联动）
     this.folkGame.close();
     this.ambient.stop();
-    this.ambient.start(id as 'sipailou' | 'huaiyuan' | 'xiajian' | 'market');
+    this.ambient.start(id as 'sipailou' | 'huaiyuan' | 'xiajian' | 'market' | 'longji');
   }
 
   /** 场景构建（阶段 3 下枧河实现后补齐）。 */
@@ -563,6 +593,7 @@ class Game {
       case 'huaiyuan': return new HuaiyuanScene();
       case 'xiajian': return new XiajianScene();
       case 'market': return new MarketScene();
+      case 'longji': return new LongjiScene();
       default: return new SipailouScene();
     }
   }
@@ -594,13 +625,15 @@ class Game {
 
   /** P 键：拍照模式开关；其他模态打开时不切换（避免输入中误触/叠加）。 */
   private togglePhoto(): void {
-    if (this.account.isOpen || this.questPanel.isOpen || this.dialog.isOpen || this.folkGame.isActive) return;
+    if (this.account.isOpen || this.questPanel.isOpen || this.dialog.isOpen
+      || this.folkGame.isActive || this.pause.isOpen) return;
     this.photo.toggle();
   }
 }
 
 try {
   new Game();
+  booted = true;
 } catch (err) {
   showFatal(err);
 }

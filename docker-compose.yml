@@ -13,9 +13,10 @@ services:
       DB_PATH: /data/roaming.db
       TOKEN_TTL_HOURS: "720"
       MIN_PASSWORD_LEN: "6"
-      # Caddy 同机反代时填其地址（容器网络内常见 172.16.0.0/12 或宿主机网关）；
-      # 留空则只按 RemoteAddr 限流（Caddy 场景会误把代理 IP 当全体用户）。
-      TRUSTED_PROXIES: ""
+      # 宿主机 Caddy 反代到 127.0.0.1:8080 时，容器内看到的直连方是 Docker 网桥网关
+      # （172.16.0.0/12）或回环地址；只信任这些地址的 X-Forwarded-For。
+      # 若更换代理拓扑（如另一容器反代），改成对应网段；留空则只按 RemoteAddr 限流。
+      TRUSTED_PROXIES: "172.16.0.0/12,127.0.0.1,::1"
     volumes:
       - roaming-data:/data
 

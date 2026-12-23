@@ -9,6 +9,8 @@ export interface InputCallbacks {
   onInteract: () => void;
   onMenu: () => void;
   onPhoto: () => void;
+  /** 返回 true 时冻结视角拖拽/滚轮/摇杆（菜单或非拍照模态打开、未进入场景）。 */
+  isBlocked?: () => boolean;
 }
 
 export class InputController {
@@ -107,12 +109,15 @@ export class InputController {
 
   private bindPointer(): void {
     window.addEventListener('pointerdown', (e) => {
-      const target = e.target as HTMLElement;
-      // UI 元素上的点击不进入视角拖拽
-      if (target.closest('.ui-panel, .joystick, .interact-btn, button, a, input, .dialog')) return;
+      if (this.cb.isBlocked?.()) return;
+      const target = e.target as HTMLElement | null;
+      // 摇杆本体(可交互)除外的 #ui-root 元素不进入视角拖拽/摇杆
+      const onJoystick = !!target && typeof target.closest === 'function' && target.closest('.joystick') !== null;
+      if (!onJoystick && target && typeof target.closest === 'function' && target.closest('#ui-root')) return;
       const w = window.innerWidth;
-      if (w > 0 && e.clientX < w * 0.4) {
-        // 左半屏：虚拟摇杆（移动端），桌面点击左半屏不旋转
+      // 仅当虚拟摇杆实际显示(移动端 body.touch)时启用左半屏摇杆;桌面端左半屏也可拖动视角
+      const joystickVisible = !!this.joystickEl && this.joystickEl.getBoundingClientRect().width > 0;
+      if (joystickVisible && (onJoystick || (w > 0 && e.clientX < w * 0.4))) {
         this.stickId = e.pointerId;
         this.joystickTouch(e.clientX, e.clientY);
       } else {
@@ -120,6 +125,14 @@ export class InputController {
       }
     });
     window.addEventListener('pointermove', (e) => {
+      if (this.cb.isBlocked?.()) {
+        if (this.lookDrag || this.stickId !== null) {
+          this.lookDrag = null;
+          this.stickId = null;
+          this.setStick(0, 0);
+        }
+        return;
+      }
       if (this.lookDrag && e.pointerId === this.lookDrag.id) {
         const d = lookDelta(e.clientX - this.lookDrag.x, e.clientY - this.lookDrag.y, this.camPitch);
         this.camYaw += d.yaw;
@@ -144,6 +157,7 @@ export class InputController {
     window.addEventListener('pointercancel', end);
     // 滚轮缩放
     window.addEventListener('wheel', (e) => {
+      if (this.cb.isBlocked?.()) return;
       this.camDist = THREE_clamp(this.camDist + e.deltaY * TOUCH_CFG.wheelPerDelta, TOUCH_CFG.distMin, TOUCH_CFG.distMax);
     }, { passive: true });
   }
@@ -155,6 +169,11 @@ export class InputController {
     const ox = rect.left + rect.width / 2;
     const oy = rect.top + rect.height / 2;
     const R = rect.width / 2;
+    // 摇杆隐藏时 rect 全 0：不得把 0/0(NaN) 写进移动向量
+    if (!(R > 0)) {
+      this.setStick(0, 0);
+      return;
+    }
     const v = stickVector((cx - ox) / R, (cy - oy) / R);
     this.setStick(v.x, v.y);
     if (this.stickDot) {

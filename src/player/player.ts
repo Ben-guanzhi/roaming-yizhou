@@ -10,6 +10,23 @@ import type { BoxCollider, CircleCollider, PlayerLook } from '../core/types';
 const PLAYER_RADIUS = 0.45;
 const WALK_SPEED = 4.2;
 
+/** 世界边界（软钳制）：防止玩家走出地面悬空。纯函数，可单测。 */
+export interface WorldBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+/** 软钳制：把坐标 clamp 到边界内，留 PLAYER_RADIUS 边距。 */
+export function clampToWorldBounds(x: number, z: number, b: WorldBounds): { x: number; z: number } {
+  const r = PLAYER_RADIUS;
+  return {
+    x: Math.max(b.minX + r, Math.min(b.maxX - r, x)),
+    z: Math.max(b.minZ + r, Math.min(b.maxZ - r, z)),
+  };
+}
+
 /** 碰撞解算：先 X 后 Z 轴分离推回，返回是否发生碰撞。纯函数，可单测。 */
 export function resolveCollision(
   x: number,
@@ -63,6 +80,7 @@ export class Player {
   readonly root = new THREE.Group();
   private colliders: Array<BoxCollider | CircleCollider> = [];
   private pos = new THREE.Vector3(0, 0, 6);
+  private worldBounds: WorldBounds | null = null;
   private look: PlayerLook;
   private armL: THREE.Group | null = null;
   private armR: THREE.Group | null = null;
@@ -78,16 +96,22 @@ export class Player {
     return this.pos;
   }
 
-  getPlayerColliders(): Array<BoxCollider | CircleCollider> {
-    return this.colliders;
-  }
-
   addCollider(c: BoxCollider | CircleCollider): void {
     this.colliders.push(c);
   }
 
   clearColliders(): void {
     this.colliders.length = 0;
+  }
+
+  /** 设置世界边界（场景 create 时调用）。 */
+  setWorldBounds(b: WorldBounds): void {
+    this.worldBounds = b;
+  }
+
+  /** 清除世界边界（切场景时由 SceneBase.init 调用 clearColliders 时同步清除）。 */
+  clearWorldBounds(): void {
+    this.worldBounds = null;
   }
 
   /** 每帧驱动：外部计算 move 向量后调用。 */
@@ -104,6 +128,12 @@ export class Player {
       const r = resolveCollision(this.pos.x, this.pos.z, nx, nz, this.colliders);
       this.pos.x = r.x;
       this.pos.z = r.z;
+      // 世界边界软钳制（R5 设计债：防止走出地面悬空）
+      if (this.worldBounds) {
+        const c = clampToWorldBounds(this.pos.x, this.pos.z, this.worldBounds);
+        this.pos.x = c.x;
+        this.pos.z = c.z;
+      }
       // 面向移动方向
       const targetYaw = Math.atan2(wx, wz);
       this.root.rotation.y = lerpAngle(this.root.rotation.y, targetYaw, 0.18);
@@ -116,6 +146,10 @@ export class Player {
     if (this.armL) this.armL.rotation.x = swing;
     if (this.armR) this.armR.rotation.x = -swing;
     this.root.position.set(this.pos.x, Math.sin(performance.now() / 480) * 0.05, this.pos.z);
+    try {
+      const w = window as unknown as { __playerPos?: { x: number; z: number } };
+      w.__playerPos = { x: this.pos.x, z: this.pos.z };
+    } catch {}
   }
 
   // ---- 竹筏载具 ----
@@ -156,6 +190,11 @@ export class Player {
     const sin = Math.sin(raftYaw);
     this.pos.x = raftX + cos * this.raftOffset;
     this.pos.z = raftZ + sin * this.raftOffset;
+    if (this.worldBounds) {
+      const c = clampToWorldBounds(this.pos.x, this.pos.z, this.worldBounds);
+      this.pos.x = c.x;
+      this.pos.z = c.z;
+    }
     this.root.rotation.y = raftYaw;
     // 站在筏面上，随浪轻晃
     this.root.position.set(

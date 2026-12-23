@@ -2,7 +2,6 @@
  * 暂停菜单（ Esc 触发）：继续漫游 / 任务 / 声音 / 画质 / 返回主菜单。
  */
 import type { ProgressData } from '../core/persistence';
-import type { DialogController } from './dialog';
 
 export interface PauseHooks {
   onResume: () => void;
@@ -27,7 +26,8 @@ export class PauseController {
     this.root.querySelector('#btn-quality2')?.addEventListener('click', () => this.hooks.onToggleQuality());
     this.root.querySelector('#btn-back')?.addEventListener('click', () => this.hooks.onBackToMenu());
     this.root.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement).tagName === 'DIV') this.hooks.onResume();
+      // 只有点到遮罩背景（根节点本身）才关闭；卡片内部（.card/.row 也是 DIV）不关
+      if (e.target === this.root) this.hooks.onResume();
     });
   }
 
@@ -45,16 +45,13 @@ export class PauseController {
     return !this.root.classList.contains('hidden');
   }
 
-  /** 打开任务面板前先收起自己。 */
-  yieldToQuest(): void {
-    this.close();
-  }
 }
 
 /** 拍照模式：隐藏全部 UI，自由观察。 */
 export class PhotoMode {
   private hint = document.querySelector<HTMLElement>('#photo-hint')!;
-  private hidden: Array<HTMLElement> = [];
+  /** 进入拍照前各 UI 元素的显示状态；退出时逐项恢复（原本隐藏的面板不得被显示）。 */
+  private hidden: Array<{ el: HTMLElement; wasHidden: boolean }> = [];
   private active = false;
 
   constructor(
@@ -63,21 +60,28 @@ export class PhotoMode {
   ) {
     document.addEventListener('click', (e) => {
       if (!this.active) return;
-      if ((e.target as HTMLElement).closest('.photo-hint')) return;
+      const target = e.target as HTMLElement | null;
+      if (target && typeof target.closest === 'function' && target.closest('#photo-hint')) return;
       this.set(false);
     });
   }
 
   set(on: boolean): void {
+    // 幂等：重复 set(true) 不得覆盖已记录的进入前状态
+    if (on === this.active) return;
     this.active = on;
     if (on) {
       this.hidden = this.uiClasses
         .map((c) => document.querySelector<HTMLElement>(`#${c}`))
-        .filter((e): e is HTMLElement => !!e);
-      for (const e of this.hidden) e.classList.add('hidden');
+        .filter((e): e is HTMLElement => !!e)
+        .map((el) => ({ el, wasHidden: el.classList.contains('hidden') }));
+      for (const h of this.hidden) h.el.classList.add('hidden');
       this.hint.classList.remove('hidden');
     } else {
-      for (const e of this.hidden) e.classList.remove('hidden');
+      for (const h of this.hidden) {
+        if (h.wasHidden) h.el.classList.add('hidden');
+        else h.el.classList.remove('hidden');
+      }
       this.hidden = [];
       this.hint.classList.add('hidden');
     }
@@ -93,7 +97,3 @@ export class PhotoMode {
   }
 }
 
-/** 暂停期间冻结玩家输入（返回布尔由 main 用于跳过 update）。 */
-export function isPauseBlocking(pause: PauseController, dialog: DialogController): boolean {
-  return pause.isOpen || dialog.isOpen;
-}

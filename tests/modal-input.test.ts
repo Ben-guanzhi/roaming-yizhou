@@ -114,7 +114,7 @@ describe('模态互斥与输入守卫（真实控制器 + DOM stub）', () => {
     const account = new AccountPanel({
       onLogin: async () => null, onLogout: async () => {}, onDelete: async () => {}, onSync: async () => '',
     });
-    const dialog = new DialogController(reg.get('dialog-overlay') as unknown as HTMLElement);
+    const dialog = new DialogController(reg.get('dialog-overlay') as unknown as HTMLElement, () => account.close());
     account.open(null);
     expect(account.isOpen).toBe(true);
     dialog.open({ mode: 'sequence', lines: [{ speaker: '阿婆', text: '你好' }] });
@@ -126,7 +126,7 @@ describe('模态互斥与输入守卫（真实控制器 + DOM stub）', () => {
     const account = new AccountPanel({
       onLogin: async () => null, onLogout: async () => {}, onDelete: async () => {}, onSync: async () => '',
     });
-    const dialog = new DialogController(reg.get('dialog-overlay') as unknown as HTMLElement);
+    const dialog = new DialogController(reg.get('dialog-overlay') as unknown as HTMLElement, () => account.close());
     let interacted = 0;
     // 复刻 main.ts：handleConfirm = 对话打开→advance；其余模态→拦截；否则→交互
     const handleConfirm = (): void => {

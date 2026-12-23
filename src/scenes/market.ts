@@ -54,6 +54,7 @@ export class MarketScene extends SceneBase {
     this.buildLanterns();
     this.buildNPCs();
     this.registerInteractions();
+    ctx.player.setWorldBounds({ minX: -30, maxX: 30, minZ: -30, maxZ: 30 });
   }
 
   update(_dt: number): void {

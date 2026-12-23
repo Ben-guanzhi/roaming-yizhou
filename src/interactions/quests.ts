@@ -31,6 +31,14 @@ export class QuestEngine {
   constructor(private progress: ProgressData) {}
 
   /**
+   * 替换底层进度对象（云合并/清空/注销后 main 会生成新对象）。
+   * 必须同步，否则引擎继续读写已游离的旧对象，任务推进不落盘。
+   */
+  setProgress(progress: ProgressData): void {
+    this.progress = progress;
+  }
+
+  /**
    * 选项对话选错时不得推进任何任务（清单：选错顺序不完成任务）。
    * 把守卫做成纯函数便于单测：matched=false 时调用方应直接跳过全部 report。
    */

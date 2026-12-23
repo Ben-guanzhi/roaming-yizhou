@@ -1,7 +1,6 @@
 /**
  * 主菜单控制器：场景入口、声音/画质开关、清空进度。
  */
-import { SCENES } from '../data/scenes';
 import { questSummary } from '../data/quests';
 import type { ProgressData } from '../core/persistence';
 
@@ -56,16 +55,27 @@ export class MenuController {
     if (btnQuality) btnQuality.textContent = p.quality === 'low' ? '画质：低' : '画质：高';
     const btnAccount = this.root.querySelector<HTMLButtonElement>('#btn-account');
     if (btnAccount) btnAccount.textContent = session ? `账号：${session.user.username}` : '登录 / 注册';
-    // 总进度印记：完成度 + 各任务线状态
+    // 总进度印记：完成度 + 各任务线状态（DOM API + textContent，任务文案不构成注入面）
     const box = this.root.querySelector<HTMLElement>('#progress-summary');
     if (box) {
       const s = questSummary(p);
-      box.innerHTML =
-        `<div class="ps-total">总印记 ${s.done}/${s.total}</div>` +
-        s.lines
-          .map((l) => `<div class="ps-line ${l.done ? 'done' : ''}">${l.done ? '✔' : '▸'} ${l.title}${l.hint ? `<span class="ps-hint">${l.hint}</span>` : ''}</div>`)
-          .join('');
+      box.textContent = '';
+      const total = document.createElement('div');
+      total.className = 'ps-total';
+      total.textContent = `总印记 ${s.done}/${s.total}`;
+      box.appendChild(total);
+      for (const l of s.lines) {
+        const line = document.createElement('div');
+        line.className = `ps-line${l.done ? ' done' : ''}`;
+        line.textContent = `${l.done ? '✔' : '▸'} ${l.title}`;
+        if (l.hint) {
+          const hint = document.createElement('span');
+          hint.className = 'ps-hint';
+          hint.textContent = l.hint;
+          line.appendChild(hint);
+        }
+        box.appendChild(line);
+      }
     }
-    void SCENES;
   }
 }

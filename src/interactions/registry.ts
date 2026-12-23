@@ -51,11 +51,6 @@ export class InteractionRegistry {
     }
   }
 
-  /** 注册单个策略实现（每个策略 kind 只有一个实现）。 */
-  registerHandler(kind: InteractKind, h: InteractHandler): void {
-    this.handlers.set(kind, h);
-  }
-
   defsOf(): readonly InteractDef[] {
     return this.defs;
   }

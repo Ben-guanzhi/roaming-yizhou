@@ -137,9 +137,12 @@ func (s *Store) CreateSession(userID int64, ttl time.Duration) (plain string, er
 	}
 	plain = hex.EncodeToString(buf)
 	hash := hashToken(plain)
-	exp := time.Now().UTC().Add(ttl).Format(time.RFC3339)
+	now := time.Now().UTC()
+	// 顺手清理已过期会话（惰性清理只删被再次提交的过期令牌，其余过期行会一直残留）
+	_, _ = s.db.Exec(`DELETE FROM sessions WHERE expires_at <= ?`, now.Format(time.RFC3339))
+	exp := now.Add(ttl).Format(time.RFC3339)
 	_, err = s.db.Exec(`INSERT INTO sessions(token_hash, user_id, expires_at, created_at) VALUES(?,?,?,?)`,
-		hash, userID, exp, time.Now().UTC().Format(time.RFC3339))
+		hash, userID, exp, now.Format(time.RFC3339))
 	return plain, err
 }
 
@@ -198,9 +201,12 @@ func (s *Store) GetProgress(userID int64) (data string, updatedAt time.Time, ver
 	return data, updatedAt, version, err
 }
 
-// PutProgress 覆盖式保存；若 baseVersion >= 0 则做原子条件写
-// （单条 UPDATE ... WHERE version = base，RowsAffected==0 → ErrConflict），
-// 无存档时基线必须为 -1（无存档 = 任何版本之前的状态）。
+// PutProgress 覆盖式保存，基线必须与云端状态一致：
+//   - 无存档：基线必须为 -1（无存档 = 任何版本之前的状态），否则 ErrConflict；
+//   - 已有存档：基线必须等于当前版本，否则 ErrConflict（包括 -1 / 其他负数：
+//     「基线未知」的客户端不得静默覆盖其他设备已有存档）。
+//
+// 单事务条件写，无 TOCTOU 窗口；UPDATE ... WHERE version = base 双保险。
 func (s *Store) PutProgress(userID int64, data string, baseVersion ProgressVersion) (time.Time, ProgressVersion, error) {
 	now := time.Now().UTC()
 	tx, err := s.db.Begin()
@@ -227,7 +233,7 @@ func (s *Store) PutProgress(userID int64, data string, baseVersion ProgressVersi
 	if err != nil {
 		return time.Time{}, 0, err
 	}
-	if baseVersion >= 0 && cur != baseVersion {
+	if baseVersion < 0 || cur != baseVersion {
 		return time.Time{}, 0, ErrConflict
 	}
 	newVersion := cur + 1

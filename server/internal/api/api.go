@@ -3,7 +3,9 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -23,12 +25,25 @@ type Server struct {
 	mux *http.ServeMux
 	rl  *rateLimiter
 	prl *rateLimiter
+	drl *rateLimiter
 }
 
 func New(cfg config.Config, st *store.Store) *Server {
-	s := &Server{cfg: cfg, st: st, mux: http.NewServeMux(), rl: newRateLimiter(10, time.Minute), prl: newRateLimiter(120, time.Minute)}
+	s := &Server{
+		cfg: cfg, st: st, mux: http.NewServeMux(),
+		rl:  newRateLimiter(10, time.Minute),
+		prl: newRateLimiter(120, time.Minute),
+		drl: newRateLimiter(5, time.Minute),
+	}
 	s.routes()
 	return s
+}
+
+// Close 停止后台清理协程（测试/优雅关闭用）。
+func (s *Server) Close() {
+	s.rl.stop()
+	s.prl.stop()
+	s.drl.stop()
 }
 
 // Handler 包装路由：恢复 panic + CORS。
@@ -70,7 +85,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/auth/me", s.handleMe)
 	s.mux.HandleFunc("GET /api/v1/progress", s.authed(s.handleGetProgress))
 	s.mux.HandleFunc("PUT /api/v1/progress", s.authed(s.limitedPut(s.handlePutProgress)))
-	s.mux.HandleFunc("DELETE /api/v1/account", s.authed(s.handleDeleteAccount))
+	s.mux.HandleFunc("DELETE /api/v1/account", s.authed(s.limitedDelete(s.handleDeleteAccount)))
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -132,6 +147,18 @@ func (s *Server) limitedPut(next func(http.ResponseWriter, *http.Request, *store
 	}
 }
 
+// limitedDelete：注销账号的密码再认证限速（按用户 5 次/分钟）。
+// 令牌泄露后不能借注销接口无限次猜测密码。
+func (s *Server) limitedDelete(next func(http.ResponseWriter, *http.Request, *store.User)) func(http.ResponseWriter, *http.Request, *store.User) {
+	return func(w http.ResponseWriter, r *http.Request, u *store.User) {
+		if !s.drl.allow(fmt.Sprintf("u:%d", u.ID)) {
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "尝试过于频繁，请稍后再试", "code": "rate_limited"})
+			return
+		}
+		next(w, r, u)
+	}
+}
+
 // authed 从 Authorization: Bearer 解析令牌，注入用户。
 func (s *Server) authed(next func(http.ResponseWriter, *http.Request, *store.User)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -157,8 +184,9 @@ func bearerToken(r *http.Request) string {
 	return ""
 }
 
-// clientIP：限流键。仅当直连方是可信代理（TRUSTED_PROXIES）时才采信 XFF；
-// 取最左「非私有」IP（Caddy 会把真实客户端 IP 前置，直连伪造的私有 IP 被跳过）。
+// clientIP：限流键。仅当直连方是可信代理（TRUSTED_PROXIES）时才采信 XFF。
+// XFF 采用标准「追加」语义（每跳代理把自己的对端追加在尾部）：从右向左跳过
+// 可信代理，取第一个不可信 IP；这样最左侧客户端可伪造的内容不会影响结果。
 // 不可信直连一律用 RemoteAddr，防伪造 XFF 绕过限流。
 func (s *Server) clientIP(r *http.Request) string {
 	peer, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -170,14 +198,16 @@ func (s *Server) clientIP(r *http.Request) string {
 		return peer
 	}
 	if s.trustedProxy(peerIP) {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			for _, part := range strings.Split(xff, ",") {
-				ip := net.ParseIP(strings.TrimSpace(part))
-				if ip == nil || ip.IsPrivate() || ip.IsLoopback() {
-					continue
-				}
-				return ip.String()
+		var parts []string
+		for _, h := range r.Header.Values("X-Forwarded-For") {
+			parts = append(parts, strings.Split(h, ",")...)
+		}
+		for i := len(parts) - 1; i >= 0; i-- {
+			ip := net.ParseIP(strings.TrimSpace(parts[i]))
+			if ip == nil || s.trustedProxy(ip) {
+				continue
 			}
+			return ip.String()
 		}
 	}
 	return peer
@@ -209,21 +239,45 @@ func decodeBody(r *http.Request, v any) error {
 	r.Body = http.MaxBytesReader(nil, r.Body, maxBodyBytes)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	return dec.Decode(v)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	// 拒绝尾随内容（如 `{...}{...}`），避免只校验/使用第一段 JSON
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return errors.New("请求体包含多余内容")
+	}
+	return nil
+}
+
+// writeDecodeError：请求体解码失败统一响应（超限 → 413，其余 → 400）。
+func writeDecodeError(w http.ResponseWriter, err error) {
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "请求体过大", "code": "too_large"})
+		return
+	}
+	writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式错误", "code": "bad_request"})
 }
 
 // rateLimiter：每 IP 固定窗口计数（进程内，重启清零；足以挡暴力注册/登录）。
 type rateLimiter struct {
-	mu   sync.Mutex
-	max  int
-	win  time.Duration
-	hits map[string][]time.Time
+	mu     sync.Mutex
+	max    int
+	win    time.Duration
+	hits   map[string][]time.Time
+	stopCh chan struct{}
+	once   sync.Once
 }
 
 func newRateLimiter(max int, win time.Duration) *rateLimiter {
-	rl := &rateLimiter{max: max, win: win, hits: map[string][]time.Time{}}
+	rl := &rateLimiter{max: max, win: win, hits: map[string][]time.Time{}, stopCh: make(chan struct{})}
 	go rl.gc()
 	return rl
+}
+
+// stop 停止后台清理协程（幂等）。
+func (rl *rateLimiter) stop() {
+	rl.once.Do(func() { close(rl.stopCh) })
 }
 
 func (rl *rateLimiter) allow(ip string) bool {
@@ -247,14 +301,20 @@ func (rl *rateLimiter) allow(ip string) bool {
 
 func (rl *rateLimiter) gc() {
 	t := time.NewTicker(rl.win)
-	for range t.C {
-		now := time.Now()
-		rl.mu.Lock()
-		for ip, list := range rl.hits {
-			if len(list) == 0 || now.Sub(list[len(list)-1]) > rl.win {
-				delete(rl.hits, ip)
+	defer t.Stop()
+	for {
+		select {
+		case <-rl.stopCh:
+			return
+		case <-t.C:
+			now := time.Now()
+			rl.mu.Lock()
+			for ip, list := range rl.hits {
+				if len(list) == 0 || now.Sub(list[len(list)-1]) > rl.win {
+					delete(rl.hits, ip)
+				}
 			}
+			rl.mu.Unlock()
 		}
-		rl.mu.Unlock()
 	}
 }

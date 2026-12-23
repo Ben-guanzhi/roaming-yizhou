@@ -44,7 +44,7 @@ type putProgressRequest struct {
 func (s *Server) handlePutProgress(w http.ResponseWriter, r *http.Request, u *store.User) {
 	var req putProgressRequest
 	if err := decodeBody(r, &req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式错误", "code": "bad_request"})
+		writeDecodeError(w, err)
 		return
 	}
 	if len(req.Data) > maxProgressBytes {
@@ -84,7 +84,7 @@ type deleteAccountRequest struct {
 func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request, u *store.User) {
 	var req deleteAccountRequest
 	if err := decodeBody(r, &req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式错误", "code": "bad_request"})
+		writeDecodeError(w, err)
 		return
 	}
 	if req.Password == "" {

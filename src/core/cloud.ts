@@ -58,7 +58,11 @@ export const API_BASE: string = ((): string => {
 	return env.PROD ? '' : 'http://localhost:8080';
 })();
 
-export class CloudError extends Error {}
+export class CloudError extends Error {
+  constructor(message: string, readonly status = 0, readonly body?: unknown) {
+    super(message);
+  }
+}
 
 /**
  * 合并本地与云端进度：数组/集合取并集，任务完成取「或」，步骤取更大值。
@@ -119,9 +123,7 @@ export class CloudClient {
       const msg = json && typeof json === 'object' && 'error' in json && typeof json.error === 'string'
         ? json.error
         : `请求失败（${res.status}）`;
-      const err = new CloudError(msg) as CloudError & { body?: unknown };
-      err.body = json;
-      throw err;
+      throw new CloudError(msg, res.status, json);
     }
     return json as T;
   }
@@ -161,13 +163,18 @@ export class CloudClient {
     }
   }
 
-  /** 拉取云存档；无存档或网络不可达返回 null。 */
+  /**
+   * 拉取云存档。仅「云端还没有存档」（404）返回 null；
+   * 网络/服务端/认证错误抛出，调用方必须区分「无存档」与「拉取失败」，
+   * 否则会把拉取失败当成无基线去推送，覆盖其他设备的存档。
+   */
   async getProgress(): Promise<CloudProgress | null> {
     if (!this.token) return null;
     try {
       return await this.request<CloudProgress>('GET', '/api/v1/progress');
-    } catch {
-      return null;
+    } catch (e) {
+      if (e instanceof CloudError && e.status === 404) return null;
+      throw e;
     }
   }
 
@@ -184,8 +191,10 @@ export class CloudClient {
       });
       return { ok: true, updatedAt: out.updatedAt, version: out.version };
     } catch (e) {
-      const conflict = (e as CloudError & { body?: { serverData?: CloudProgress } }).body?.serverData;
-      if (conflict) return { ok: false, server: conflict };
+      if (e instanceof CloudError) {
+        const conflict = (e.body as { serverData?: CloudProgress } | undefined)?.serverData;
+        if (conflict) return { ok: false, server: conflict };
+      }
       throw e;
     }
   }
@@ -197,4 +206,24 @@ export class CloudClient {
     saveSession(null);
     this.onTokenChange(null);
   }
+}
+
+/**
+ * 用给定进度强制覆盖云端（「清空进度」用）。
+ * 基线未知（-1）或过期时服务端返回 409 + 当前版本，用该版本再推一次即可；
+ * 最多两轮，返回最终新版本；失败/无云存档权限返回 null，网络错误向上抛出。
+ */
+export async function overwriteCloudProgress(
+  client: Pick<CloudClient, 'putProgress'>,
+  progress: ProgressData,
+  baseVersion: number,
+): Promise<number | null> {
+  let base = baseVersion;
+  for (let i = 0; i < 2; i++) {
+    const res = await client.putProgress(progress, base);
+    if (res.ok) return res.version;
+    if (res.server.version < 0) return null;
+    base = res.server.version;
+  }
+  return null;
 }

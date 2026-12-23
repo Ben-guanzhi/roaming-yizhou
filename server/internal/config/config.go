@@ -23,8 +23,8 @@ type Config struct {
 	// 前端静态目录（设置后本服务直接托管 SPA；留空则只做 API）
 	StaticDir string
 	// 可信反向代理的 X-Forwarded-For 信任列表（CIDR/IP，逗号分隔）。
-	// 只有直连方 RemoteAddr 落在此列表内，才采信其 XFF 最左非私有 IP；
-	// 否则用 RemoteAddr（默认本机/容器内网），防直连伪造 XFF 绕过限流。
+	// 只有直连方 RemoteAddr 落在此列表内，才采信其 XFF：从右向左跳过可信
+	// 代理后取第一个不可信 IP（防左侧伪造）；否则用 RemoteAddr。
 	TrustedProxies []*net.IPNet
 }
 

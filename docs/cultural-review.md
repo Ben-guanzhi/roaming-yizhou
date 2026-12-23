@@ -8,20 +8,21 @@
 
 ## 一、场景文案（菜单入口与简介）
 
-- 位置：`src/data/scenes.ts` → `SCENES`（四个场景的 `title` / `subtitle` / `desc`，以及 `thumb` 渐变占位）
+- 位置：`src/data/scenes.ts` → `SCENES`（五个场景的 `title` / `subtitle` / `desc`，以及 `thumb` 渐变占位）
 - 说明：`thumb` 当前为 CSS 渐变占位，正式版可替换为 `public/assets` 图片（属美术扩展，非文化文本）。
 
 ## 二、任务线文案（任务标题 / 步骤提示 / 奖励）
 
-- 位置：`src/data/quests.ts` → `QUESTS`（6 条任务线：
+- 位置：`src/data/quests.ts` → `QUESTS`（7 条任务线：
   - 单场景：`sipailou`「四门寻声」、`huaiyuan`「怀远寻味」、`xiajian`「寻找三段山歌」、`market`「圩日集市的鼓点」
-  - 跨场景：`wander-day`「宜州一日」、`four-seasons`「四季歌圩」）
+  - 跨场景：`wander-day`「宜州一日」、`four-seasons`「四季歌圩」、`longji-tour`「梯田四季行」）
 - 覆盖：每条任务的 `title`、`steps[]` 的 `hint`、`reward`；跨场景线的 `scenes` 覆盖声明。
 - 说明：`questSummary()` 的汇总逻辑（主菜单「总印记」）不随文案改动，见 `src/data/quests.ts` 尾部。
 
 ## 三、NPC / 舞台 / 收集物对话文案
 
-- 位置：`src/data/npc.ts` → `DIALOGS`（四牌楼、怀远、下枧河、歌圩集市的 sequence 与 options 对话；舞台对答 `stage_*`）
+- 位置：`src/data/npc.ts` → `DIALOGS`（四牌楼、怀远、下枧河、歌圩集市、龙胜梯田的 sequence 与 options 对话；舞台对答 `stage_*`）
+- REVIEW 标记：新增场景文案逐条锚定（`REVIEW:npc-terraces` / `REVIEW:stage_longji` / `REVIEW:longji-card` / `REVIEW:longji-tour`），由 `tests/cultural-review.test.ts` 校验，删标记即失败。
 - 位置：`src/data/npc.ts` → `COLLECT_INFO`（小吃 / 歌词的展示名与风味文案）
 
 ## 四、民俗小游戏参数（可玩数值，创作设计值）

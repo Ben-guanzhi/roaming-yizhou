@@ -140,6 +140,26 @@ export const DIALOGS: Record<string, DialogData> = {
       { speaker: '扁担架', text: '扁担架咚咚响——跟着鼓点敲对四声，脚下踩稳，肩上放松。' },
     ],
   },
+  // ---- 龙胜梯田（WP3 示例场景）----
+  // REVIEW:npc-terraces (NPC 台词，待文化顾问审核)
+  'npc-terraces': {
+    mode: 'sequence',
+    lines: [
+      { speaker: '梯田阿姐', text: '梯田一层压一层，水从高处往下走，人跟着水走。' },
+      { speaker: '梯田阿姐', text: '往寨头看，彩调舞台在等着你。' },
+      { speaker: '梯田阿姐', text: '梯田里的水，映着四面的山，也映着人的心。' },
+    ],
+  },
+  // REVIEW:stage_longji (舞台对答，待文化顾问审核)
+  stage_longji: {
+    mode: 'options',
+    prompt: '梯田彩调，唱哪一折？',
+    options: [
+      { label: '《梯田歌》选段', match: true, reply: '好！锣鼓一响，梯田印记到手。' },
+      { label: '《山歌》选段', match: false, reply: '山歌在下枧河，这里唱的是彩调。' },
+      { label: '粤曲选段', match: false, reply: '腔口不对，这里人哼梯田调。' },
+    ],
+  },
 };
 
 /** 收集物展示文案（小吃/歌词）。 */

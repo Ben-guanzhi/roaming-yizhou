@@ -83,22 +83,39 @@ export class HudController {
   private renderQuestHud(): void {
     const touch = document.body.classList.contains('touch');
     const shown = touch ? this.lines.slice(0, 1) : this.lines;
-    const parts: string[] = [];
-    if (this.toast) parts.push(`<div class="qtitle qdone">✔ ${this.toast}</div>`);
-    for (const l of shown) {
-      parts.push(`<div class="qline"><div class="qtitle">${l.quest.title}</div><div class="qstep">${l.hint ?? ''}</div></div>`);
-    }
-    if (touch && this.lines.length > shown.length) {
-      parts.push(`<div class="qmore" title="任务面板查看全部">共 ${this.lines.length} 条任务线 · 打开任务面板查看</div>`);
-    }
-    const key = parts.join('|');
+    const more = touch && this.lines.length > shown.length;
+    // 内容签名：无变化直接返回，避免每帧重建 DOM（同时不再拼 HTML 字符串）
+    const key = `${this.toast ?? ''}\u0001${more ? this.lines.length : 0}\u0001` +
+      shown.map((l) => `${l.quest.id}\u0002${l.quest.title}\u0002${l.hint ?? ''}`).join('\u0003');
     if (key === this.lastKey) return;
     this.lastKey = key;
-    if (parts.length === 0) {
+    if (!this.toast && shown.length === 0 && !more) {
+      this.questHud.textContent = '';
       this.questHud.classList.add('hidden');
       return;
     }
-    this.questHud.innerHTML = key;
+    // 全部经 DOM API 写入（textContent）：文案可被文化顾问/云端数据替换，不构成注入面
+    this.questHud.textContent = '';
+    if (this.toast) this.questHud.appendChild(makeDiv('qtitle qdone', `✔ ${this.toast}`));
+    for (const l of shown) {
+      const line = document.createElement('div');
+      line.className = 'qline';
+      line.appendChild(makeDiv('qtitle', l.quest.title));
+      line.appendChild(makeDiv('qstep', l.hint ?? ''));
+      this.questHud.appendChild(line);
+    }
+    if (more) {
+      const m = makeDiv('qmore', `共 ${this.lines.length} 条任务线 · 打开任务面板查看`);
+      m.title = '任务面板查看全部';
+      this.questHud.appendChild(m);
+    }
     this.questHud.classList.remove('hidden');
   }
+}
+
+function makeDiv(className: string, text: string): HTMLElement {
+  const el = document.createElement('div');
+  el.className = className;
+  el.textContent = text;
+  return el;
 }

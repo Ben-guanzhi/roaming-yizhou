@@ -71,6 +71,7 @@ export abstract class SceneBase implements SceneModule {
     this.player = ctx.player;
     this.quality = ctx.quality;
     this.player.clearColliders();
+    this.player.clearWorldBounds?.();
     this.colliders.length = 0;
   }
 
@@ -167,14 +168,14 @@ export abstract class SceneBase implements SceneModule {
     this.instanced.length = 0;
     for (const m of this.ownedMats) m.dispose();
     this.ownedMats.length = 0;
-    this.colliders.length = 0;
-    this.npcGroups.length = 0;
+this.colliders.length = 0;
+this.npcGroups.length = 0;
     this.cloudGroup = null;
     this.interactions.clear();
-    while (this.scene.children.length > 0) {
-      this.scene.remove(this.scene.children[0]);
-    }
-    this.player.clearColliders();
+while (this.scene.children.length > 0) {
+this.scene.remove(this.scene.children[0]);
+}
+this.player.clearColliders();
     this.scene.fog = null;
   }
 

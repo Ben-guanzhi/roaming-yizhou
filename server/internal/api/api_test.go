@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,6 +30,7 @@ func newTestServer(t *testing.T) (*Server, *httptest.Server) {
 		MinPasswordLen: 6,
 	}
 	s := New(cfg, st)
+	t.Cleanup(s.Close)
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	return s, ts
@@ -173,6 +175,15 @@ func TestProgressFlow(t *testing.T) {
 	if sd, _ := out["serverData"].(map[string]any); sd == nil {
 		t.Fatalf("409 应带 serverData，得到 %v", out)
 	}
+	// 已有存档但未带基线（缺省 = -1）→ 409，不得静默覆盖
+	res, _ = do(t, ts, http.MethodPut, "/api/v1/progress", token, map[string]any{"data": `{"done":9}`})
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("已有存档 + 缺省基线应 409，得到 %d", res.StatusCode)
+	}
+	res, _ = do(t, ts, http.MethodPut, "/api/v1/progress", token, map[string]any{"data": `{"done":9}`, "baseVersion": -1})
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("已有存档 + baseVersion=-1 应 409，得到 %d", res.StatusCode)
+	}
 	// 基线一致 → 覆盖成功且版本 +1
 	res, out = do(t, ts, http.MethodPut, "/api/v1/progress", token, map[string]any{"data": `{"done":4}`, "baseVersion": 0})
 	if res.StatusCode != 200 {
@@ -213,8 +224,85 @@ func TestDeleteAccount(t *testing.T) {
 	}
 }
 
+// 回归：注销密码再认证按用户限流（5 次/分钟），第 6 次直接 429。
+func TestDeleteAccountRateLimited(t *testing.T) {
+	_, ts := newTestServer(t)
+	token := register(t, ts, "限流注销", "secret123")
+	for i := range 5 {
+		res, _ := do(t, ts, http.MethodDelete, "/api/v1/account", token, nil)
+		if res.StatusCode != http.StatusBadRequest {
+			t.Fatalf("第 %d 次应进入处理器返回 400，得到 %d", i+1, res.StatusCode)
+		}
+	}
+	res, _ := do(t, ts, http.MethodDelete, "/api/v1/account", token, map[string]string{"password": "secret123"})
+	if res.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("第 6 次应被限流 429，得到 %d", res.StatusCode)
+	}
+}
+
+// 回归：尾随 JSON 必须拒绝；超大请求体返回 413 而非 400。
+func TestDecodeBodyRejectsTrailingAndOversize(t *testing.T) {
+	_, ts := newTestServer(t)
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/auth/login",
+		strings.NewReader(`{"username":"abc","password":"secret123"}{"x":1}`))
+	req.Header.Set("Content-Type", "application/json")
+	res, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatalf("trailing request: %v", err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("尾随 JSON 应 400，得到 %d", res.StatusCode)
+	}
+
+	big := strings.Repeat("x", (1<<20)+8192)
+	req2, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/auth/login",
+		strings.NewReader(`{"username":"`+big+`","password":"secret123"}`))
+	req2.Header.Set("Content-Type", "application/json")
+	res2, err := ts.Client().Do(req2)
+	if err != nil {
+		t.Fatalf("oversize request: %v", err)
+	}
+	res2.Body.Close()
+	if res2.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("超大请求体应 413，得到 %d", res2.StatusCode)
+	}
+}
+
+// 回归：XFF 从右向左取首个不可信 IP（左侧可被客户端伪造）；不可信直连不采信 XFF。
+func TestClientIPSelection(t *testing.T) {
+	_, trusted, err := net.ParseCIDR("127.0.0.1/32")
+	if err != nil {
+		t.Fatalf("ParseCIDR: %v", err)
+	}
+	s := &Server{cfg: config.Config{TrustedProxies: []*net.IPNet{trusted}}}
+	cases := []struct {
+		name   string
+		remote string
+		xff    []string
+		want   string
+	}{
+		{"左侧伪造被忽略", "127.0.0.1:1234", []string{"1.1.1.1, 203.0.113.9"}, "203.0.113.9"},
+		{"跳过尾部可信代理", "127.0.0.1:1234", []string{"203.0.113.9, 127.0.0.1"}, "203.0.113.9"},
+		{"多行 XFF", "127.0.0.1:1234", []string{"1.1.1.1", "203.0.113.9"}, "203.0.113.9"},
+		{"全为可信/非法 → 回退直连", "127.0.0.1:1234", []string{"127.0.0.1, not-an-ip"}, "127.0.0.1"},
+		{"不可信直连不采信 XFF", "198.51.100.10:5555", []string{"203.0.113.9"}, "198.51.100.10"},
+	}
+	for _, c := range cases {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = c.remote
+		for _, h := range c.xff {
+			req.Header.Add("X-Forwarded-For", h)
+		}
+		if got := s.clientIP(req); got != c.want {
+			t.Errorf("%s: 期望 %s，得到 %s", c.name, c.want, got)
+		}
+	}
+}
+
 func TestRateLimiter(t *testing.T) {
 	rl := newRateLimiter(3, time.Minute)
+	defer rl.stop()
 	for i := 0; i < 3; i++ {
 		if !rl.allow("1.2.3.4") {
 			t.Fatalf("前 3 次应放行（第 %d 次被拒）", i+1)
@@ -246,6 +334,7 @@ func newStaticServer(t *testing.T) (*httptest.Server, string) {
 		t.Fatalf("write app.js: %v", err)
 	}
 	s := New(config.Config{CORSOrigins: []string{"http://localhost:5173"}, TokenTTL: time.Hour, MinPasswordLen: 6}, st)
+	t.Cleanup(s.Close)
 	s.HandleStatic(dir)
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
@@ -347,6 +436,7 @@ func TestExpiredTokenAPI(t *testing.T) {
 		t.Fatalf("CreateSession: %v %q", err, plain)
 	}
 	s := New(config.Config{CORSOrigins: []string{"http://localhost:5173"}, TokenTTL: time.Hour, MinPasswordLen: 6}, st)
+	t.Cleanup(s.Close)
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	res, _ := do(t, ts, http.MethodGet, "/api/v1/progress", plain, nil)

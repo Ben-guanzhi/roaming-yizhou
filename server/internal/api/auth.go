@@ -33,7 +33,7 @@ func validUsername(s string) bool { return usernameRe.MatchString(s) }
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	var req authRequest
 	if err := decodeBody(r, &req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式错误", "code": "bad_request"})
+		writeDecodeError(w, err)
 		return
 	}
 	req.Username = strings.TrimSpace(req.Username)
@@ -65,7 +65,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req authRequest
 	if err := decodeBody(r, &req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式错误", "code": "bad_request"})
+		writeDecodeError(w, err)
 		return
 	}
 	u, err := s.st.UserByName(strings.TrimSpace(req.Username))

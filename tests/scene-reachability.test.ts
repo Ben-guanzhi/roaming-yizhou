@@ -11,6 +11,7 @@ import { SipailouScene } from '../src/scenes/sipailou';
 import { HuaiyuanScene } from '../src/scenes/huaiyuan';
 import { XiajianScene } from '../src/scenes/xiajian';
 import { MarketScene } from '../src/scenes/market';
+import { LongjiScene } from '../src/scenes/longji';
 import type { SceneModule } from '../src/core/sceneManager';
 import type { Collider } from '../src/core/types';
 
@@ -35,6 +36,8 @@ function makeCtx(scene: SceneModule, spawn: { x: number; z: number }, colliders:
     player: {
       teleport: (x: number, z: number) => { spawn.x = x; spawn.z = z; },
       clearColliders: () => { colliders.length = 0; },
+      clearWorldBounds: () => {},
+      setWorldBounds: () => {},
       addCollider: (c: Collider) => { colliders.push(c); },
       leaveRaft: () => {},
       boardRaft: () => {},
@@ -97,6 +100,7 @@ const CASES: SceneCase[] = [
   { name: '怀远古镇', make: () => new HuaiyuanScene() },
   { name: '下枧河', make: () => new XiajianScene() },
   { name: '歌圩集市', make: () => new MarketScene() },
+  { name: '龙胜梯田', make: () => new LongjiScene() },
 ];
 
 describe('场景可达性：出生点可达且所有交互点可触发', () => {
@@ -151,18 +155,21 @@ describe('场景可达性：出生点可达且所有交互点可触发', () => {
  * 历史缺陷：场景各自为政的 dispose 漏掉部分几何或碰撞体，切场景后内存与
  * 碰撞体累积。基类 disposeCore 模板统一释放，本测试把「切场景零残留」钉死。
  */
-describe('场景释放：dispose 后零残留', () => {
+describe('场景释放：dispose 后零残留（往返 3 次）', () => {
   for (const { name, make } of CASES) {
-    it(`${name}：dispose 后场景清空、碰撞与交互归零`, () => {
+    it(`${name}：create/dispose 往返 3 次，无资源累积`, () => {
       const scene = make();
       const spawn = { x: 0, z: 0 };
-      const colliders: Collider[] = [];
-      scene.create(makeCtx(scene, spawn, colliders) as never);
-      expect(colliders.length).toBeGreaterThan(0);
-      scene.dispose(makeCtx(scene, spawn, colliders) as never);
-      expect(scene.scene.children.length, `${name} dispose 后残留子节点`).toBe(0);
-      expect(colliders.length, `${name} dispose 后残留碰撞体`).toBe(0);
-      expect(scene.interactions.defsOf().length, `${name} dispose 后残留交互点`).toBe(0);
+      const round = () => {
+        const colliders: Collider[] = [];
+        scene.create(makeCtx(scene, spawn, colliders) as never);
+        expect(colliders.length).toBeGreaterThan(0);
+        scene.dispose(makeCtx(scene, spawn, colliders) as never);
+        expect(scene.scene.children.length, `${name} dispose 后残留子节点`).toBe(0);
+        expect(colliders.length, `${name} dispose 后残留碰撞体`).toBe(0);
+        expect(scene.interactions.defsOf().length, `${name} dispose 后残留交互点`).toBe(0);
+      };
+      round(); round(); round();
     });
   }
 });

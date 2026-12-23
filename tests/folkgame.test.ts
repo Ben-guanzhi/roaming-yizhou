@@ -6,6 +6,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { judgeTossHit, runTossGame, judgeRhythm, judgeMemory, generatePattern, type TossConfig, type RhythmConfig, type MemoryConfig } from '../src/interactions/folkgame';
+import { rhythmKeyOf, memoryColorOf } from '../src/ui/folkgame';
 import { QuestEngine } from '../src/interactions/quests';
 import type { QuestDef } from '../src/interactions/quests';
 import { QUESTS } from '../src/data/quests';
@@ -167,6 +168,24 @@ describe('旧进度兼容（无 folkGames 字段）', () => {
     } finally {
       (globalThis as unknown as { localStorage: Storage }).localStorage = saved;
     }
+  });
+});
+
+describe('键盘配置映射（按钮与键盘判定共用配置）', () => {
+  it('rhythmKeyOf：仅配置序列内键生效，大小写不敏感', () => {
+    expect(rhythmKeyOf('a', ['A', 'S', 'D', 'F'])).toBe('A');
+    expect(rhythmKeyOf('f', ['A', 'S', 'D', 'F'])).toBe('F');
+    expect(rhythmKeyOf('g', ['A', 'S', 'D', 'F'])).toBe(null);
+    expect(rhythmKeyOf('Shift', ['A', 'S', 'D', 'F'])).toBe(null);
+  });
+
+  it('memoryColorOf：1..N 映射为 0..N-1，越界/多字符返回 null', () => {
+    expect(memoryColorOf('1', 4)).toBe(0);
+    expect(memoryColorOf('4', 4)).toBe(3);
+    expect(memoryColorOf('5', 4)).toBe(null);
+    expect(memoryColorOf('0', 4)).toBe(null);
+    expect(memoryColorOf('12', 4)).toBe(null);
+    expect(memoryColorOf('a', 4)).toBe(null);
   });
 });
 

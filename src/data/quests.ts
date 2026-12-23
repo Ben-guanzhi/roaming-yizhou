@@ -55,6 +55,7 @@ export const QUESTS: Record<string, QuestDef> = {
     reward: '圩日印记到手：集市的鼓点，从此记在耳畔。',
   },
   // ---- 跨场景任务线（阶段 4.5）：四场景串联，每步固定所在场景 ----
+  // REVIEW:wander-day (任务线文案，待文化顾问审核)
   'wander-day': {
     id: 'wander-day',
     title: '宜州一日',
@@ -68,6 +69,7 @@ export const QUESTS: Record<string, QuestDef> = {
     reward: '「宜州一日」印记：一天之内，圩市、老街、河湾与老城，走成一圈。',
   },
   // ---- 第二条跨场景任务线（阶段 4.6 多线并行）：四季歌圩，每季一步各定场景 ----
+  // REVIEW:four-seasons (任务线文案，待文化顾问审核)
   'four-seasons': {
     id: 'four-seasons',
     title: '四季歌圩',
@@ -81,6 +83,20 @@ export const QUESTS: Record<string, QuestDef> = {
       { type: 'folkgame', target: 'game-memory', hint: '收官·织锦：回集市织锦架，织一段收尾纹样。', scene: 'market' },
     ],
     reward: '「四季歌圩」印记：春夏秋冬，宜州的圩日一场都没落下。',
+  },
+  // ---- 第三条跨场景任务线（WP3 示例）：梯田四季行，每步固定所在场景 ----
+  // REVIEW:longji-tour (跨场景任务线文案，待文化顾问审核)
+  'longji-tour': {
+    id: 'longji-tour',
+    title: '梯田四季行',
+    scenes: ['longji', 'market', 'huaiyuan', 'sipailou'],
+    steps: [
+      { type: 'talk', target: 'npc-terraces', hint: '梯田阿姐：层层梯田，一年一季，先听她说一说。', scene: 'longji' },
+      { type: 'folkgame', target: 'game-toss', hint: '回集市绣球架接住三球，热热身。', scene: 'market' },
+      { type: 'perform', target: 'stage', hint: '怀远小舞台看一出戏。', scene: 'huaiyuan' },
+      { type: 'checkin', target: 'pavilion', hint: '绕回四牌楼街心打卡，收官。', scene: 'sipailou' },
+    ],
+    reward: '「梯田四季行」印记：梯田、圩市、老街、老城，走完一圈。',
   },
 };
 
