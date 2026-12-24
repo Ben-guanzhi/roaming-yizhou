@@ -83,6 +83,26 @@ func TestHealth(t *testing.T) {
 	}
 }
 
+// 数据库不可达（数据文件被关/移除）时 health 必须 503，让编排层摘除实例。
+func TestHealthDegradesWhenStoreDown(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "health.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	s := New(config.Config{CORSOrigins: []string{"http://localhost:5173"}, TokenTTL: time.Hour, MinPasswordLen: 6}, st)
+	t.Cleanup(s.Close)
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	if res, _ := do(t, ts, http.MethodGet, "/api/v1/health", "", nil); res.StatusCode != 200 {
+		t.Fatalf("store 开着时 health 应 200，got %d", res.StatusCode)
+	}
+	_ = st.Close()
+	res, out := do(t, ts, http.MethodGet, "/api/v1/health", "", nil)
+	if res.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("store 关闭后 health 应 503，got %d %v", res.StatusCode, out)
+	}
+}
+
 func TestRegisterLoginMeLogout(t *testing.T) {
 	_, ts := newTestServer(t)
 	token := register(t, ts, "旅行者", "secret123")

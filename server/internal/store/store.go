@@ -53,6 +53,9 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// Ping 验证数据库可达（health 探活用；磁盘满/文件被移除时返回错误）。
+func (s *Store) Ping() error { return s.db.Ping() }
+
 func (s *Store) migrate() error {
 	_, err := s.db.Exec(`
 CREATE TABLE IF NOT EXISTS users (
@@ -75,14 +78,8 @@ CREATE TABLE IF NOT EXISTS progress (
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_exp ON sessions(expires_at);
-CREATE TABLE IF NOT EXISTS rate_limits (
-	bucket TEXT NOT NULL,
-	key    TEXT NOT NULL,
-	window INTEGER NOT NULL,
-	count  INTEGER NOT NULL,
-	PRIMARY KEY (bucket, key, window)
-);
-CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON rate_limits(window);
+-- 旧固定窗口表 rate_limits 已废弃（改滑动日志窗口），迁移时清理
+DROP TABLE IF EXISTS rate_limits;
 -- 滑动日志窗口：每次请求记录一次 Unix 毫秒时间戳（PRIMARY KEY 保证同毫秒仅一条）。
 CREATE TABLE IF NOT EXISTS rate_hits (
 	bucket TEXT NOT NULL,

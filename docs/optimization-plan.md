@@ -198,6 +198,16 @@
 
 **验收（已实测）**：前端 `tsc --noEmit` 零错误 + 21 文件 / 165 用例全绿；`vite build` 通过；服务端 `gofmt -l .` 无输出 + `go vet ./...` + `go test ./...` 全绿（含新 `TestPanicRecovery`）。
 
+### 阶段 8：演进优化（2026-12-25）✅ 已完成
+
+1. **health 探活覆盖数据库**：新增 `store.Ping()`；`/api/v1/health` 数据库不可达返回 503（`status=degraded`），Docker HEALTHCHECK/编排层可摘除故障实例；新增 `TestHealthDegradesWhenStoreDown`（store 关闭后断言 503）。
+2. **CI 加 gofmt 门禁**：`server` job 增 `gofmt -l .` 检查（本地已遵守但 CI 从不拦截，格式回归会悄悄进来）。
+3. **Caddyfile 增加 CSP**：`script-src 'self'`（无内联脚本/eval）、`object-src 'none'`、`frame-ancestors 'none'`、`connect-src 'self'`（生产同源 API），注释说明跨域 `VITE_API_BASE` 需扩 `connect-src`。
+4. **迁移清理废弃表**：`migrate()` 增 `DROP TABLE IF EXISTS rate_limits`（固定窗口遗留表不再滞留库内）；`docs/deployment.md` 限流表同步 `rate_hits`。
+5. **E2E 扩到五场景**：`scripts/e2e-smoke.mjs` 增循环进入 huaiyuan/xiajian/market/longji 并返回主菜单（场景切换/dispose 实机冒烟）。
+
+**验收（已实测）**：服务端 `gofmt -l .` 无输出 + `go vet ./...` + `go test ./...` 全绿（含新 `TestHealthDegradesWhenStoreDown`）；前端 `tsc --noEmit` 零错误 + vitest 全绿 + `vite build` 通过；`npm run test:e2e` 五场景进出、零控制台异常。
+
 ---
 
 ## 4. 风险与决策点

@@ -100,7 +100,14 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("DELETE /api/v1/account", s.authed(s.limitedDelete(s.handleDeleteAccount)))
 }
 
+// handleHealth 探活：除进程存活外还 Ping 数据库——磁盘满/数据文件丢失时
+// 应返回 503 让 Docker HEALTHCHECK / 负载均衡摘除，而不是继续接流量。
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if err := s.st.Ping(); err != nil {
+		log.Printf("[health] 数据库不可用: %v", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "degraded", "error": "数据库不可用"})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 

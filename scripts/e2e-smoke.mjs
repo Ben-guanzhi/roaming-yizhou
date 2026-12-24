@@ -4,9 +4,9 @@
  * 用法：npm run test:e2e
  * 可选环境变量：
  *   EDGE_PATH / CHROME_PATH  浏览器可执行文件（默认自动探测 Edge/Chrome）
- *   E2E_PORT                 启用的 CDP 调试端口（默认 0，由系统分配）
+ *   E2E_PORT                 CDP 调试端口（默认 9444）
  *
- * 覆盖：主菜单 → 场景进入/退出、暂停/任务/拍照模态互斥、账号面板输入守卫、
+ * 覆盖：主菜单 → 五场景逐一进入/返回、暂停/任务/拍照模态互斥、账号面板输入守卫、
  * 实机移动与边界内约束、控制台零异常。
  * 不进 npm test / CI（CI 无浏览器，且本脚本只依赖本机已安装的 Chromium 系浏览器）。
  */
@@ -185,8 +185,28 @@ async function main() {
       return true;
     }, 20000, '返回主菜单');
 
+    // 6. 逐个进入其余四个场景再返回（场景切换/dispose 实机冒烟）
+    for (const id of ['huaiyuan', 'xiajian', 'market', 'longji']) {
+      const card = `document.querySelector('.scene-card[data-scene=${id}]')`;
+      await ev(`if (!${card}) throw new Error('缺少场景入口 ${id}'); ${card}.click(); 'ok'`);
+      await waitFor(async () => {
+        const ok = await ev(`${visible('#hud')} && document.querySelector('#menu').classList.contains('hidden')`);
+        if (!ok) throw new Error(`进入场景 ${id} 失败`);
+        return true;
+      }, 20000, `进入 ${id}`);
+      await sleep(600);
+      await key('Escape', 'Escape', 27);
+      await sleep(250);
+      await ev(`document.querySelector('#btn-back').click(); 'ok'`);
+      await waitFor(async () => {
+        const ok = await ev(`${visible('#menu')} && document.querySelector('#hud').classList.contains('hidden')`);
+        if (!ok) throw new Error(`返回主菜单失败（${id}）`);
+        return true;
+      }, 20000, `返回菜单 ${id}`);
+    }
+
     assert(exceptions.length === 0, `控制台异常：${exceptions.join(' | ')}`);
-    console.log('E2E 冒烟通过：菜单/模态/输入守卫/硬边界/返回菜单，零异常。');
+    console.log('E2E 冒烟通过：菜单/五场景进出/模态/输入守卫/硬边界/返回菜单，零异常。');
   } finally {
     ws?.close();
     edge.kill();
