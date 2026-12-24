@@ -207,7 +207,9 @@
 5. **E2E 扩到五场景**：`scripts/e2e-smoke.mjs` 增循环进入 huaiyuan/xiajian/market/longji 并返回主菜单（场景切换/dispose 实机冒烟）。
 6. **安全头下沉 + E2E 跑真实部署面**（阶段 8 续）：nosniff/X-Frame-Options/Referrer-Policy/CSP 移入 Go `Handler()`（直连 127.0.0.1:8080 不经 Caddy 同样生效；Caddy 的 header 指令覆盖同值，HSTS 仍由 Caddy 下发）；E2E 默认 `go build` 临时二进制托管 `dist/`（`E2E_TARGET=go|vite` 可选），断言响应头 + CDP `Security.securityPolicyViolation` 整轮零违规；回退 `vite preview`。测试 `TestSecurityHeaders`。
 
-**验收（已实测）**：服务端 `gofmt -l .` 无输出 + `go vet ./...` + `go test -count=1 ./...` 全绿（含 `TestHealthDegradesWhenStoreDown`、`TestSecurityHeaders`、`TestOpenMigratesLegacyRateHits`）；前端 `tsc --noEmit` 零错误 + vitest 全绿 + `vite build` 通过；`npm run test:e2e`（目标 go）五场景进出、零控制台异常、零 CSP 违规。
+7. **E2E 进 CI**（阶段 8 续）：`.github/workflows/ci.yml` 增 `e2e` job（setup-node + setup-go + `npx vite build` + `E2E_TARGET=go npm run test:e2e`）——GitHub-hosted runner 预装 Chrome（`/usr/bin/google-chrome`，零新增依赖），CI 环境下浏览器加 `--no-sandbox`。此前「CI 无浏览器」的判断不成立，README/脚本头同步修正。
+
+**验收（已实测）**：服务端 `gofmt -l .` 无输出 + `go vet ./...` + `go test -count=1 ./...` 全绿（含 `TestHealthDegradesWhenStoreDown`、`TestSecurityHeaders`、`TestOpenMigratesLegacyRateHits`）；前端 `tsc --noEmit` 零错误 + vitest 全绿 + `vite build` 通过；`CI=1 E2E_TARGET=go npm run test:e2e`（模拟 CI 环境）五场景进出、零控制台异常、零 CSP 违规；workflow YAML 经 js-yaml 解析通过。
 
 ---
 

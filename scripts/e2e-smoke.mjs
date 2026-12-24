@@ -10,7 +10,7 @@
  *
  * 覆盖：主菜单 → 五场景逐一进入/返回、暂停/任务/拍照模态互斥、账号面板输入守卫、
  * 实机移动与边界内约束、CSP 无违规（go 模式）、控制台零异常。
- * 不进 npm test / CI（CI 无浏览器，且本脚本只依赖本机已安装的 Chromium 系浏览器）。
+ * 不进 npm test（不拖慢单测）；CI 走 .github/workflows/ci.yml 的 e2e job（runner 预装 Chrome）。
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -121,7 +121,10 @@ async function main() {
   const edge = spawn(browser, [
     '--headless=new', `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${profile}`,
     '--disable-gpu-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
-    '--no-first-run', '--no-default-browser-check', 'about:blank',
+    '--no-first-run', '--no-default-browser-check',
+    // CI（GitHub-hosted runner）可能无可用沙箱初始化环境，直接禁沙箱（一次性本地配置档案）
+    ...(process.env.CI ? ['--no-sandbox'] : []),
+    'about:blank',
   ], { stdio: 'ignore', detached: false });
 
   let ws;
