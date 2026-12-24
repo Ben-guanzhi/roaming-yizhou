@@ -29,6 +29,13 @@ type Server struct {
 	drl *rateLimiter
 }
 
+// contentSecurityPolicy：与 Caddyfile.example 同口径——脚本仅同源（无内联脚本/eval）、
+// 样式允许内联（缩略图用 style 属性）、连接仅同源（生产 API_BASE 默认相对路径）。
+// Go 直连部署（README 的 Windows 裸跑路径，不经 Caddy）也必须带同样防护。
+const contentSecurityPolicy = "default-src 'self'; base-uri 'self'; object-src 'none'; " +
+	"frame-ancestors 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'"
+
 func New(cfg config.Config, st *store.Store) *Server {
 	s := &Server{
 		cfg: cfg, st: st, mux: http.NewServeMux(),
@@ -50,8 +57,12 @@ func (s *Server) Close() {
 // Handler 包装路由：恢复 panic + CORS。
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// 所有响应（API JSON + 静态文件）禁 MIME 嗅探：直连 127.0.0.1:8080 不经 Caddy 时同样生效
+		// 安全头下沉到服务本体：直连 127.0.0.1:8080（不经 Caddy）同样生效；
+		// Caddy 部署下 header 指令覆盖为同值，HSTS 仍由 Caddy 单独下发（仅 TLS 有意义）。
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
 		defer func() {
 			if rec := recover(); rec != nil {
 				log.Printf("[panic] %v", rec)

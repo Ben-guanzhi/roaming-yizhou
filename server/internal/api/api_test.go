@@ -134,12 +134,24 @@ func TestRateLimitedCarriesRetryAfter(t *testing.T) {
 	}
 }
 
-// 回归：所有响应禁 MIME 嗅探（Caddy 之外直连后端也不漏）。
-func TestNosniffHeader(t *testing.T) {
+// 回归：安全头（nosniff/XFO/Referrer/CSP）在服务本体下发——直连后端不经 Caddy 也不漏。
+func TestSecurityHeaders(t *testing.T) {
 	_, ts := newTestServer(t)
 	res, _ := do(t, ts, http.MethodGet, "/api/v1/health", "", nil)
 	if got := res.Header.Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Fatalf("API 响应应带 nosniff，得到 %q", got)
+	}
+	if got := res.Header.Get("X-Frame-Options"); got != "DENY" {
+		t.Fatalf("API 响应应带 X-Frame-Options: DENY，得到 %q", got)
+	}
+	if got := res.Header.Get("Referrer-Policy"); got != "strict-origin-when-cross-origin" {
+		t.Fatalf("API 响应应带 Referrer-Policy，得到 %q", got)
+	}
+	csp := res.Header.Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'self'", "script-src 'self'", "object-src 'none'", "frame-ancestors 'none'", "connect-src 'self'"} {
+		if !strings.Contains(csp, want) {
+			t.Fatalf("CSP 缺少 %q，得到 %q", want, csp)
+		}
 	}
 }
 

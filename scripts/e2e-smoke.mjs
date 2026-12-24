@@ -5,21 +5,89 @@
  * 可选环境变量：
  *   EDGE_PATH / CHROME_PATH  浏览器可执行文件（默认自动探测 Edge/Chrome）
  *   E2E_PORT                 CDP 调试端口（默认 9444）
+ *   E2E_TARGET               go | vite（默认 go：Go 服务托管 dist = 真实部署面，
+ *                            校验安全头/CSP；无 go 工具链或 dist 缺失时回退 vite preview）
  *
  * 覆盖：主菜单 → 五场景逐一进入/返回、暂停/任务/拍照模态互斥、账号面板输入守卫、
- * 实机移动与边界内约束、控制台零异常。
+ * 实机移动与边界内约束、CSP 无违规（go 模式）、控制台零异常。
  * 不进 npm test / CI（CI 无浏览器，且本脚本只依赖本机已安装的 Chromium 系浏览器）。
  */
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 
 const VITE_PORT = Number(process.env.E2E_VITE_PORT ?? 5199);
-const BASE = `http://127.0.0.1:${VITE_PORT}/`;
+const GO_PORT = Number(process.env.E2E_GO_PORT ?? 5299);
 const CDP_PORT = Number(process.env.E2E_PORT ?? 9444);
+const TARGET = process.env.E2E_TARGET ?? 'auto';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** 优先真实部署面：Go 服务托管 dist（HandleStatic + 安全头 + CSP）。不可用则回退。 */
+async function spawnAppServer(root) {
+  const dist = join(root, 'dist');
+  const wantGo = TARGET === 'go' || TARGET === 'auto';
+  if (wantGo && existsSync(join(dist, 'index.html'))) {
+    let hasGo = true;
+    try { execFileSync('go', ['version'], { stdio: 'ignore' }); } catch { hasGo = false; }
+    if (hasGo) {
+      const dbPath = join(root, '.e2e-go.db');
+      const bin = join(tmpdir(), `ry-e2e-server${process.platform === 'win32' ? '.exe' : ''}`);
+      try {
+        execFileSync('go', ['build', '-o', bin, './cmd/server'], { cwd: join(root, 'server'), stdio: 'ignore' });
+      } catch {
+        console.warn('[e2e] go build 失败，回退 vite preview');
+        return viteFallback(root);
+      }
+      const app = spawn(bin, [], {
+        env: { ...process.env, PORT: `127.0.0.1:${GO_PORT}`, DB_PATH: dbPath, STATIC_DIR: dist },
+        stdio: 'ignore', detached: false,
+      });
+      const url = `http://127.0.0.1:${GO_PORT}/`;
+      const ok = await probeReady(url, 60000).catch(() => false);
+      if (ok) {
+        return {
+          app, url, mode: 'go',
+          kill: () => {
+            app.kill();
+            try {
+              for (const suffix of ['', '-wal', '-shm']) rmSync(dbPath + suffix, { force: true });
+              rmSync(bin, { force: true });
+            } catch { /* Windows 下进程未退净时文件占用，忽略 */ }
+          },
+        };
+      }
+      app.kill();
+      rmSync(bin, { force: true });
+      console.warn('[e2e] Go 服务未就绪，回退 vite preview');
+    } else if (TARGET === 'go') {
+      throw new Error('E2E_TARGET=go 但未找到 go 工具链');
+    }
+  }
+  return viteFallback(root);
+}
+
+function viteFallback(root) {
+  const vite = spawn(process.execPath, [
+    join(root, 'node_modules/vite/bin/vite.js'),
+    'preview', '--host', '127.0.0.1', '--port', String(VITE_PORT), '--strictPort',
+  ], { stdio: 'ignore', detached: false });
+  const url = `http://127.0.0.1:${VITE_PORT}/`;
+  return probeReady(url, 30000).then(() => ({ app: vite, url, mode: 'vite', kill: () => vite.kill() }));
+}
+
+async function probeReady(url, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const r = await fetch(url);
+      if (r.ok) return true;
+    } catch { /* 还没起来 */ }
+    await sleep(300);
+  }
+  return false;
+}
 
 function findBrowser() {
   const candidates = [
@@ -48,10 +116,8 @@ async function waitFor(fn, timeoutMs, label) {
 async function main() {
   const browser = findBrowser();
   const profile = await mkdtemp(join(tmpdir(), 'ry-e2e-'));
-  const vite = spawn(process.execPath, [
-    join(process.cwd(), 'node_modules/vite/bin/vite.js'),
-    'preview', '--host', '127.0.0.1', '--port', String(VITE_PORT), '--strictPort',
-  ], { stdio: 'ignore', detached: false });
+  const server = await spawnAppServer(process.cwd());
+  const BASE = server.url;
   const edge = spawn(browser, [
     '--headless=new', `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${profile}`,
     '--disable-gpu-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
@@ -60,11 +126,6 @@ async function main() {
 
   let ws;
   try {
-    await waitFor(async () => {
-      const r = await fetch(`http://127.0.0.1:${VITE_PORT}/`);
-      if (!r.ok) throw new Error(`vite preview ${r.status}`);
-    }, 30000, 'vite preview');
-
     await waitFor(async () => {
       const r = await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`);
       if (!r.ok) throw new Error(`CDP ${r.status}`);
@@ -88,6 +149,9 @@ async function main() {
         msg.error ? p.rej(new Error(JSON.stringify(msg.error))) : p.res(msg.result);
       } else if (msg.method === 'Runtime.exceptionThrown') {
         exceptions.push(msg.params.exceptionDetails?.exception?.description ?? msg.params.exceptionDetails?.text ?? 'unknown');
+      } else if (msg.method === 'Security.securityPolicyViolation') {
+        const v = msg.params;
+        exceptions.push(`CSP ${v.violatedDirective ?? '?'} ${v.blockedURI ?? ''}`);
       }
     });
     const send = (method, params = {}) => new Promise((res, rej) => {
@@ -108,8 +172,18 @@ async function main() {
     const assert = (cond, msg) => { if (!cond) throw new Error(`断言失败：${msg}`); };
     const visible = (sel) => `!document.querySelector('${sel}').classList.contains('hidden')`;
 
+    // go 模式：真实部署面必须带安全头（与 Go 服务单测同口径）
+    if (server.mode === 'go') {
+      const head = await fetch(BASE);
+      const csp = head.headers.get('content-security-policy') ?? '';
+      assert(head.headers.get('x-content-type-options') === 'nosniff', 'go 模式缺 nosniff 响应头');
+      assert(head.headers.get('x-frame-options') === 'DENY', 'go 模式缺 X-Frame-Options');
+      assert(csp.includes("script-src 'self'") && csp.includes("connect-src 'self'"), 'go 模式缺 CSP 关键指令');
+    }
+
     await send('Page.enable');
     await send('Runtime.enable');
+    await send('Security.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
     await send('Page.navigate', { url: BASE });
     await waitFor(async () => {
@@ -205,12 +279,12 @@ async function main() {
       }, 20000, `返回菜单 ${id}`);
     }
 
-    assert(exceptions.length === 0, `控制台异常：${exceptions.join(' | ')}`);
-    console.log('E2E 冒烟通过：菜单/五场景进出/模态/输入守卫/硬边界/返回菜单，零异常。');
+    assert(exceptions.length === 0, `控制台异常/CSP 违规：${exceptions.join(' | ')}`);
+    console.log(`E2E 冒烟通过（目标 ${server.mode}）：菜单/五场景进出/模态/输入守卫/硬边界/返回菜单，零异常${server.mode === 'go' ? '、零 CSP 违规' : ''}。`);
   } finally {
     ws?.close();
     edge.kill();
-    vite.kill();
+    server.kill();
     await rm(profile, { recursive: true, force: true }).catch(() => {});
   }
 }

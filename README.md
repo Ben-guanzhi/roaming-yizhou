@@ -13,7 +13,7 @@ npm test           # 单元测试（任务/碰撞/民俗/人形/摇杆/云合并
 npm run test:e2e   # 可选：真实浏览器端到端冒烟（需本机 Chromium/Edge，零新增依赖）
 ```
 
-`test:e2e` 经 CDP 驱动本机 Edge/Chrome 运行 `scripts/e2e-smoke.mjs`（覆盖主菜单、场景进入/返回、模态互斥、输入守卫、实机移动与零异常），不进 `npm test` / CI；未自动找到浏览器时可用 `EDGE_PATH` 或 `CHROME_PATH` 指定，端口冲突时设 `E2E_PORT` / `E2E_VITE_PORT`。
+`test:e2e` 经 CDP 驱动本机 Edge/Chrome 运行 `scripts/e2e-smoke.mjs`（覆盖主菜单、五场景进入/返回、模态互斥、输入守卫、实机移动与零异常）。默认跑在**真实部署面**：Go 服务托管 `dist/`（`go build` 临时二进制），断言 nosniff/X-Frame-Options/CSP 响应头且整轮零 CSP 违规；无 go 工具链或 `dist/` 未构建时回退 `vite preview`。不进 `npm test` / CI（CI 无浏览器）；未自动找到浏览器时可用 `EDGE_PATH` / `CHROME_PATH` 指定，端口冲突设 `E2E_PORT` / `E2E_GO_PORT` / `E2E_VITE_PORT`，`E2E_TARGET=go|vite` 可强制目标。
 
 带账号云存档（需后端）：
 

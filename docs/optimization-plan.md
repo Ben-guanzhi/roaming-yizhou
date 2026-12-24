@@ -205,8 +205,9 @@
 3. **Caddyfile 增加 CSP**：`script-src 'self'`（无内联脚本/eval）、`object-src 'none'`、`frame-ancestors 'none'`、`connect-src 'self'`（生产同源 API），注释说明跨域 `VITE_API_BASE` 需扩 `connect-src`。
 4. **迁移清理废弃表**：`migrate()` 增 `DROP TABLE IF EXISTS rate_limits`（固定窗口遗留表不再滞留库内）；`docs/deployment.md` 限流表同步 `rate_hits`。
 5. **E2E 扩到五场景**：`scripts/e2e-smoke.mjs` 增循环进入 huaiyuan/xiajian/market/longji 并返回主菜单（场景切换/dispose 实机冒烟）。
+6. **安全头下沉 + E2E 跑真实部署面**（阶段 8 续）：nosniff/X-Frame-Options/Referrer-Policy/CSP 移入 Go `Handler()`（直连 127.0.0.1:8080 不经 Caddy 同样生效；Caddy 的 header 指令覆盖同值，HSTS 仍由 Caddy 下发）；E2E 默认 `go build` 临时二进制托管 `dist/`（`E2E_TARGET=go|vite` 可选），断言响应头 + CDP `Security.securityPolicyViolation` 整轮零违规；回退 `vite preview`。测试 `TestSecurityHeaders`。
 
-**验收（已实测）**：服务端 `gofmt -l .` 无输出 + `go vet ./...` + `go test ./...` 全绿（含新 `TestHealthDegradesWhenStoreDown`）；前端 `tsc --noEmit` 零错误 + vitest 全绿 + `vite build` 通过；`npm run test:e2e` 五场景进出、零控制台异常。
+**验收（已实测）**：服务端 `gofmt -l .` 无输出 + `go vet ./...` + `go test -count=1 ./...` 全绿（含 `TestHealthDegradesWhenStoreDown`、`TestSecurityHeaders`、`TestOpenMigratesLegacyRateHits`）；前端 `tsc --noEmit` 零错误 + vitest 全绿 + `vite build` 通过；`npm run test:e2e`（目标 go）五场景进出、零控制台异常、零 CSP 违规。
 
 ---
 
