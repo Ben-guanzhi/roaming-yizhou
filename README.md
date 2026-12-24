@@ -81,6 +81,12 @@ tests/          关键状态变更的单元测试
 - 后端：Go + SQLite（`modernc.org/sqlite` 纯 Go 免 cgo），scrypt 密码哈希，令牌只存哈希；API 与部署见 `server/README.md`。
 - 部署：`docker-compose.yml` 单容器（Go 托管前端 dist），`Caddyfile.example` 自动 HTTPS。
 
+### 生产部署（Caddy + Docker Compose）
+
+1. 将 `Caddyfile.example` 复制为 `Caddyfile`，把 `your-domain.com` 替换为实际域名（自动申请并续期 HTTPS 证书）；确认安全头（HSTS 等）符合站点要求后启动 Caddy。
+2. `docker-compose.yml` 已把容器端口绑到 `127.0.0.1:8080`，仅本机可达；同源部署时 `CORS_ORIGINS=""`。
+3. 核对 `TRUSTED_PROXIES`：宿主机 Caddy 反代到容器时，容器看到的直连方通常是 Docker 网桥网关，`compose` 默认填 `"172.16.0.0/12,127.0.0.1,::1"`。限流器只采信来自该列表的 `X-Forwarded-For`（从右向左跳过可信代理取真实客户端 IP），不可信直连一律按 `RemoteAddr` 限流，防伪造 XFF 绕过。若改用其他代理拓扑（如独立反代容器、多层 CDN），按实际直连 IP/CIDR 调整，直连无代理时留空。详见 `docs/deployment.md` §3。
+
 ## 文化素材替换机制
 
 全部可替换文本集中在三个数据文件，结构字段与引擎逻辑完全解耦（替换时只改字符串，不动代码）：

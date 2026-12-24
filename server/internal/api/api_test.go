@@ -524,6 +524,26 @@ func TestStaticNotFoundAndCacheHeaders(t *testing.T) {
 	}
 }
 
+// 回归：API 路径（含无尾斜杠 /api 与深层嵌套未知路由）不落入 SPA 回退，统一 JSON 404。
+func TestStaticAPIRoutesReturnJSON404(t *testing.T) {
+	ts, _ := newStaticServer(t)
+	for _, p := range []string{"/api", "/api/", "/api/v1/unknown", "/api/v1/deep/nested/route"} {
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+p, nil)
+		res, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatalf("get %s: %v", p, err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s 应 404，得到 %d (%q)", p, res.StatusCode, body)
+		}
+		if strings.Contains(string(body), "SPA") || !strings.Contains(string(body), "not_found") {
+			t.Fatalf("%s 应返回 JSON not_found，不回退 SPA，得到 %q", p, body)
+		}
+	}
+}
+
 // 回归：误配 CORS_ORIGINS=* 不得放行任意来源（带 Bearer 的 API 必须显式白名单）。
 func TestCORSRejectsWildcard(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "cors.db"))
@@ -579,7 +599,10 @@ func TestStaticPathTraversal(t *testing.T) {
 	if err := os.WriteFile(secret, []byte("TOP-SECRET"), 0o600); err != nil {
 		t.Fatalf("write secret: %v", err)
 	}
-	for _, p := range []string{"/../secret.txt", "/..%2Fsecret.txt", "/assets/../../secret.txt"} {
+	for _, p := range []string{
+		"/../secret.txt", "/..%2Fsecret.txt", "/assets/../../secret.txt",
+		"/api/../secret.txt", "/api/v1/../../secret.txt", "/api/v1/..%2F..%2Fsecret.txt",
+	} {
 		req, _ := http.NewRequest(http.MethodGet, ts.URL+p, nil)
 		res, err := ts.Client().Do(req)
 		if err != nil {
@@ -589,6 +612,9 @@ func TestStaticPathTraversal(t *testing.T) {
 		res.Body.Close()
 		if strings.Contains(string(body), "TOP-SECRET") {
 			t.Fatalf("路径穿越泄露秘密文件: %s → %q", p, body)
+		}
+		if strings.HasPrefix(p, "/api") && strings.Contains(string(body), "SPA") {
+			t.Fatalf("API 路径不应回退 SPA: %s → %q", p, body)
 		}
 	}
 }
