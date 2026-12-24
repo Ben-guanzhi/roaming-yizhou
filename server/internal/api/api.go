@@ -271,7 +271,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 // maxBodyBytes：请求体上限（解码前生效，防超大 JSON 打满内存）。
 // 1MB + JSON 结构开销余量；progress 的 data 字段另有精确上限（maxProgressBytes）。
-const maxBodyBytes = 1 << 20 + 4096
+const maxBodyBytes = 1<<20 + 4096
 
 func decodeBody(r *http.Request, v any) error {
 	defer r.Body.Close()
@@ -338,12 +338,9 @@ func (rl *rateLimiter) gc() {
 		case <-rl.stopCh:
 			return
 		case <-t.C:
-			now := time.Now()
-			rl.mu.Lock()
-			for ip, list := range rl.hits {
-				if len(list) == 0 || now.Sub(list[len(list)-1]) > rl.win {
-					delete(rl.hits, ip)
-				}
+			// 删除早于 2 窗口的记录：当前/上一窗口的计数仍可能被读取，更旧的一定失效。
+			if _, err := rl.st.DeleteRateLimitsBefore(time.Now().Add(-2 * rl.win).Unix()); err != nil {
+				log.Printf("rate limit gc error (%s): %v", rl.bucket, err)
 			}
 		}
 	}
