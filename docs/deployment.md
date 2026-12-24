@@ -185,6 +185,18 @@ cd server && go version && go vet ./... && go test ./...
 
 ---
 
+## 7. Windows 发行包构建（release/）
+
+`release/` 已加到 `.gitignore`（不入库），但需要给使用者提供可运行的包：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1
+```
+
+脚本依次：`npm run build` → `go build`（Windows amd64）→ 复制 `dist` 到 `static/` → 生成 `start.bat`（设 `STATIC_DIR=static`、`DB_PATH=data/roaming.db`、同源 CORS 空）→ 打包 `release/roaming-yizhou-win64.zip`，并清除包内 `roaming.db*`（首次启动由服务端自动创建，不含测试数据）。
+
+验证：解压后双击 `start.bat`，打开 http://127.0.0.1:8080；或 `STATIC_DIR=static DB_PATH=data/roaming.db ./roaming-yizhou-server.exe` 后访问 `/api/v1/health` 与 `/`。
+
 ## 6. 部署检查清单
 
 - [ ] `CORS_ORIGINS` 设为具体域名（非 `*`）

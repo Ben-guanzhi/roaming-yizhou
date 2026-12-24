@@ -9,3 +9,4 @@ server/server
 *.db-wal
 *.db-shm
 server/**/data/
+*.bak
