@@ -10,7 +10,7 @@ import (
 )
 
 type Config struct {
-	// HTTP 监听地址（默认 :8080）
+	// HTTP 监听地址（默认 127.0.0.1:8080，仅本机；容器/对外经 PORT 显式设置）
 	Addr string
 	// SQLite 数据文件路径（默认 data/roaming.db，相对启动目录；按 README 在 server/ 下启动即 server/data/roaming.db）
 	DBPath string
@@ -30,7 +30,7 @@ type Config struct {
 
 func Load() Config {
 	return Config{
-		Addr:           env("PORT", ":8080"),
+		Addr:           env("PORT", "127.0.0.1:8080"),
 		DBPath:         env("DB_PATH", "data/roaming.db"),
 		CORSOrigins:    corsOrigins(),
 		TokenTTL:       time.Duration(envInt("TOKEN_TTL_HOURS", 720)) * time.Hour,

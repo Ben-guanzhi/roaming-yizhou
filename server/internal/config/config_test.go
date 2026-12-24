@@ -23,3 +23,12 @@ func TestDefaultDBPathRelativeToWorkingDir(t *testing.T) {
 		t.Fatalf("默认 DBPath = %q, want data/roaming.db", cfg.DBPath)
 	}
 }
+
+// 回归：未设 PORT 时仅绑回环，避免未配反代的 API/注销接口直接暴露到局域网。
+func TestDefaultAddrLocalhostOnly(t *testing.T) {
+	t.Setenv("PORT", "")
+	cfg := Load()
+	if cfg.Addr != "127.0.0.1:8080" {
+		t.Fatalf("默认 Addr = %q, want 127.0.0.1:8080", cfg.Addr)
+	}
+}

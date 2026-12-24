@@ -1,6 +1,6 @@
 # 部署加固指南（WP4）
 
-> 服务默认仅绑 `127.0.0.1`（`PORT=:8080`），对外暴露必须经反向代理终结 HTTPS。
+> 服务默认仅绑 `127.0.0.1:8080`（`PORT` 未设时默认值），对外暴露必须经反向代理终结 HTTPS；跨机反代才显式设 `PORT=:8080` 并用防火墙限制来源。
 > 所有安全约束（C8/C9/C14）保持不变：scrypt 参数、version 条件写、CORS 不写 `*`、TRUSTED_PROXIES 语义。
 
 ---
@@ -53,7 +53,7 @@
 浏览器 → Go 服务 (:8080, 127.0.0.1)
 ```
 ```bash
-PORT=:8080
+PORT=127.0.0.1:8080
 CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 TRUSTED_PROXIES=          # 空：不信任任何代理，用 RemoteAddr
 ```
@@ -63,7 +63,7 @@ TRUSTED_PROXIES=          # 空：不信任任何代理，用 RemoteAddr
 浏览器 → Caddy (HTTPS, 443) → Go 服务 (:8080, 127.0.0.1)
 ```
 ```bash
-PORT=:8080
+PORT=127.0.0.1:8080
 CORS_ORIGINS=https://example.com
 TRUSTED_PROXIES=127.0.0.1,::1   # 仅信任本机反代
 STATIC_DIR=/app/static             # Go 直接托管 SPA
@@ -81,7 +81,7 @@ example.com {
 浏览器 → Cloudflare → Nginx → Go 服务 (:8080)
 ```
 ```bash
-PORT=:8080
+PORT=127.0.0.1:8080
 CORS_ORIGINS=https://example.com
 TRUSTED_PROXIES=127.0.0.1,::1,10.0.0.0/8   # 信任所有代理层（CIDR）
 ```

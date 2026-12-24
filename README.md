@@ -15,7 +15,7 @@ npm test           # 单元测试（任务/碰撞/民俗/人形/摇杆/云合并
 带账号云存档（需后端）：
 
 ```bash
-cd server && go run ./cmd/server   # 账号服务 :8080（SQLite）
+cd server && go run ./cmd/server   # 账号服务 127.0.0.1:8080（SQLite）
 ```
 
 要求：支持 WebGL 的现代浏览器（Chrome / Edge / Safari）。WebGL 不可用时页面显示友好提示。

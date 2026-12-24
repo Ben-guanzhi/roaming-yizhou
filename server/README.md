@@ -26,7 +26,7 @@ Go 服务（server/，SQLite 单文件）
 需两个终端：
 
 ```bash
-# 1) 后端（:8080）
+# 1) 后端（127.0.0.1:8080）
 cd server
 go run ./cmd/server
 
@@ -38,7 +38,7 @@ npm run dev
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `PORT` | `:8080` | 监听地址 |
+| `PORT` | `127.0.0.1:8080` | 监听地址（仅本机；容器/跨机反代显式覆盖） |
 | `DB_PATH` | `data/roaming.db` | SQLite 文件（相对 `server/` 启动目录；容器内由 `DB_PATH=/data/roaming.db` 覆盖） |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | 跨域白名单；同源部署设为空 |
 | `TOKEN_TTL_HOURS` | `720` | 登录有效期 |
