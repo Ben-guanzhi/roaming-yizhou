@@ -103,6 +103,46 @@ func TestHealthDegradesWhenStoreDown(t *testing.T) {
 	}
 }
 
+// 回归：向 logout 塞任意垃圾令牌仍 200 幂等（幂等设计），但不产生写事务（防写放大）。
+func TestLogoutInvalidTokenIdempotent(t *testing.T) {
+	_, ts := newTestServer(t)
+	for range 3 {
+		res, _ := do(t, ts, http.MethodPost, "/api/v1/auth/logout", "", nil)
+		if res.StatusCode != 200 {
+			t.Fatalf("logout 无令牌应幂等 200，得到 %d", res.StatusCode)
+		}
+	}
+	// 与真令牌同语义：垃圾 token 也 200（store 层先查后删，无行即不写）
+	res, _ := do(t, ts, http.MethodPost, "/api/v1/auth/logout", "garbage-token-not-exist", nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("logout 垃圾令牌应 200，得到 %d", res.StatusCode)
+	}
+}
+
+// 回归：429 必须带 Retry-After，客户端可退避重试。
+func TestRateLimitedCarriesRetryAfter(t *testing.T) {
+	s, ts := newTestServer(t)
+	for s.rl.allow("127.0.0.1") {
+	}
+	res, out := do(t, ts, http.MethodPost, "/api/v1/auth/register", "",
+		map[string]string{"username": "x", "password": "secret123"})
+	if res.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("桶满应 429，得到 %d %v", res.StatusCode, out)
+	}
+	if got := res.Header.Get("Retry-After"); got != "60" {
+		t.Fatalf("429 应带 Retry-After: 60，得到 %q", got)
+	}
+}
+
+// 回归：所有响应禁 MIME 嗅探（Caddy 之外直连后端也不漏）。
+func TestNosniffHeader(t *testing.T) {
+	_, ts := newTestServer(t)
+	res, _ := do(t, ts, http.MethodGet, "/api/v1/health", "", nil)
+	if got := res.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("API 响应应带 nosniff，得到 %q", got)
+	}
+}
+
 func TestRegisterLoginMeLogout(t *testing.T) {
 	_, ts := newTestServer(t)
 	token := register(t, ts, "旅行者", "secret123")

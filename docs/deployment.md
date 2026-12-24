@@ -7,7 +7,7 @@
 
 ## 1. 限流持久化：三选一对比
 
-当前实现：已落实（滑动日志窗口）。`store.go` `migrate()` 创建 `rate_hits(bucket, key, ts)` 表（Unix 毫秒时间戳为主键之一，避免同毫秒重复计数）；`api.go` `rateLimiter` 调用 `store.AllowRateLimit`（事务内先删 `ts <= now-win` 的旧命中，再统计窗口内次数，未超限才插入本次命中；超限回滚整笔事务，不产生拒绝写放大）。GC 每窗口删除 `ts < now-win` 的记录。桶按限流器拆分：`auth`（登录/注册，10 次/分钟/IP）、`progress`（存档写入，120 次/分钟/用户，key `u:<id>`）、`delete`（注销再认证，5 次/分钟/用户，key `u:<id>`）。SQLite 不可用时 fail-open 并记日志，避免 DB 故障拖垮登录；`clientIP()` + `TRUSTED_PROXIES` 语义不变（C14）。滑动日志相对固定窗口消除了窗口边界最多 2× 突发的问题，代价是被拒请求的旧记录清理也在事务内回滚、由后台 GC 兜底回收。
+当前实现：已落实（滑动日志窗口）。`store.go` `migrate()` 创建 `rate_hits(id, bucket, key, ts)` 表（自增 `id` 主键：同毫秒内的多次请求各自成行、分别计数；`ts` 为 Unix 毫秒时间戳，建 `(bucket,key,ts)` 索引供窗口查询；旧复合主键 schema 打开时自动重建）；`api.go` `rateLimiter` 调用 `store.AllowRateLimit`（事务内先删 `ts <= now-win` 的旧命中，再统计窗口内次数，未超限才插入本次命中；超限回滚整笔事务，不产生拒绝写放大）。GC 每窗口删除 `ts < now-win` 的记录。桶按限流器拆分：`auth`（登录/注册，10 次/分钟/IP）、`progress`（存档写入，120 次/分钟/用户，key `u:<id>`）、`delete`（注销再认证，5 次/分钟/用户，key `u:<id>`）。SQLite 不可用时 fail-open 并记日志，避免 DB 故障拖垮登录；`clientIP()` + `TRUSTED_PROXIES` 语义不变（C14）。滑动日志相对固定窗口消除了窗口边界最多 2× 突发的问题，代价是被拒请求的旧记录清理也在事务内回滚、由后台 GC 兜底回收。
 
 | 方案 | 优点 | 缺点 | 适用场景 | 推荐 |
 |---|---|---|---|---|

@@ -50,6 +50,8 @@ func (s *Server) Close() {
 // Handler 包装路由：恢复 panic + CORS。
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 所有响应（API JSON + 静态文件）禁 MIME 嗅探：直连 127.0.0.1:8080 不经 Caddy 时同样生效
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		defer func() {
 			if rec := recover(); rec != nil {
 				log.Printf("[panic] %v", rec)
@@ -167,10 +169,18 @@ func (s *Server) HandleStatic(dir string) {
 
 // ---- 中间件 ----
 
+// retryAfterSec：限流窗口 60s，429 统一带 Retry-After 让客户端可退避重试。
+const retryAfterSec = "60"
+
+func writeRateLimited(w http.ResponseWriter, msg string) {
+	w.Header().Set("Retry-After", retryAfterSec)
+	writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": msg, "code": "rate_limited"})
+}
+
 func (s *Server) limit(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.rl.allow(s.clientIP(r)) {
-			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "请求过于频繁，请稍后再试", "code": "rate_limited"})
+			writeRateLimited(w, "请求过于频繁，请稍后再试")
 			return
 		}
 		next(w, r)
@@ -182,7 +192,7 @@ func (s *Server) limitedPut(next func(http.ResponseWriter, *http.Request, *store
 	return func(w http.ResponseWriter, r *http.Request, u *store.User) {
 		// 按用户 ID 限速（authed 已验证令牌有效，u.ID 可信）
 		if !s.prl.allow(fmt.Sprintf("u:%d", u.ID)) {
-			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "保存过于频繁，请稍后再试", "code": "rate_limited"})
+			writeRateLimited(w, "保存过于频繁，请稍后再试")
 			return
 		}
 		next(w, r, u)
@@ -194,7 +204,7 @@ func (s *Server) limitedPut(next func(http.ResponseWriter, *http.Request, *store
 func (s *Server) limitedDelete(next func(http.ResponseWriter, *http.Request, *store.User)) func(http.ResponseWriter, *http.Request, *store.User) {
 	return func(w http.ResponseWriter, r *http.Request, u *store.User) {
 		if !s.drl.allow(fmt.Sprintf("u:%d", u.ID)) {
-			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "尝试过于频繁，请稍后再试", "code": "rate_limited"})
+			writeRateLimited(w, "尝试过于频繁，请稍后再试")
 			return
 		}
 		next(w, r, u)

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -53,6 +54,10 @@ func TestSessionLifecycle(t *testing.T) {
 	}
 	if err := st.DeleteSession(plain); err != nil {
 		t.Fatalf("DeleteSession: %v", err)
+	}
+	// 不存在的令牌：先查后删，无写事务也不报错（防向单写者打写放大）
+	if err := st.DeleteSession("no-such-token"); err != nil {
+		t.Fatalf("DeleteSession(不存在) 应幂等 nil，得到 %v", err)
 	}
 	if _, err := st.UserByToken(plain); err != ErrTokenInvalid {
 		t.Fatalf("删除后应失效，得到 %v", err)
@@ -180,6 +185,69 @@ func TestRateLimiterSlidingWindow(t *testing.T) {
 	ok, err = st.AllowRateLimit("sliding", "1.2.3.4", limit, win)
 	if err != nil || !ok {
 		t.Fatalf("窗口过期后应放行: ok=%v err=%v", ok, err)
+	}
+}
+
+// 回归：旧库 rate_hits（复合主键 (bucket,key,ts)、无 id 列）打开时必须自动重建为
+// 自增 id schema，否则 INSERT OR IGNORE 会把同毫秒命中合并、限流被绕过。
+func TestOpenMigratesLegacyRateHits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE rate_hits (
+		bucket TEXT NOT NULL,
+		key TEXT NOT NULL,
+		ts INTEGER NOT NULL,
+		PRIMARY KEY (bucket, key, ts)
+	)`); err != nil {
+		t.Fatalf("建旧表: %v", err)
+	}
+	db.Close()
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open(旧库): %v", err)
+	}
+	defer st.Close()
+	var idCols int
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('rate_hits') WHERE name = 'id'`).Scan(&idCols); err != nil {
+		t.Fatalf("查列: %v", err)
+	}
+	if idCols != 1 {
+		t.Fatal("旧 rate_hits 应被重建为带 id 列的新 schema")
+	}
+	allowed := 0
+	for range 5 {
+		if ok, err := st.AllowRateLimit("migrated", "k", 2, time.Minute); err != nil {
+			t.Fatalf("AllowRateLimit: %v", err)
+		} else if ok {
+			allowed++
+		}
+	}
+	if allowed != 2 {
+		t.Fatalf("迁移后应恰好放行 2 次，实际 %d 次", allowed)
+	}
+}
+
+// 回归：同一毫秒内的连续调用必须各自计数。旧 schema 主键 (bucket,key,ts) +
+// INSERT OR IGNORE 会把同毫秒命中合并成一行 → 计数偏低、限流被绕过。
+func TestRateLimiterCountsSameMillisecond(t *testing.T) {
+	st := openTestStore(t)
+	limit := 2
+	allowed := 0
+	for range 5 {
+		ok, err := st.AllowRateLimit("same-ms", "k", limit, time.Minute)
+		if err != nil {
+			t.Fatalf("AllowRateLimit: %v", err)
+		}
+		if ok {
+			allowed++
+		}
+	}
+	if allowed != limit {
+		t.Fatalf("同一毫秒内应恰好放行 %d 次，实际 %d 次（同毫秒命中未分别计数）", limit, allowed)
 	}
 }
 

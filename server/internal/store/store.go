@@ -53,6 +53,34 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// recreateRateHitsIfLegacy：rate_hits 旧 schema 以 (bucket,key,ts) 为主键，同毫秒
+// 的多次限流调用会被 INSERT OR IGNORE 压成一行（计数偏低，限流形同虚设）。
+// 检测到缺 id 列即 DROP 重建为自增 id schema；新库由 migrate 的 CREATE 直接生成。
+func (s *Store) recreateRateHitsIfLegacy() error {
+	// 旧 schema（复合主键，无 id 列）返回 0 行。
+	var idCols int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('rate_hits') WHERE name = 'id'`).Scan(&idCols); err != nil {
+		return err
+	}
+	if idCols > 0 {
+		return nil
+	}
+	if _, err := s.db.Exec(`DROP TABLE rate_hits`); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`
+CREATE TABLE rate_hits (
+	id     INTEGER PRIMARY KEY AUTOINCREMENT,
+	bucket TEXT NOT NULL,
+	key    TEXT NOT NULL,
+	ts     INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rate_hits_bucket_key_ts ON rate_hits(bucket, key, ts);
+CREATE INDEX IF NOT EXISTS idx_rate_hits_ts ON rate_hits(ts);
+`)
+	return err
+}
+
 // Ping 验证数据库可达（health 探活用；磁盘满/文件被移除时返回错误）。
 func (s *Store) Ping() error { return s.db.Ping() }
 
@@ -80,16 +108,22 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_exp ON sessions(expires_at);
 -- 旧固定窗口表 rate_limits 已废弃（改滑动日志窗口），迁移时清理
 DROP TABLE IF EXISTS rate_limits;
--- 滑动日志窗口：每次请求记录一次 Unix 毫秒时间戳（PRIMARY KEY 保证同毫秒仅一条）。
+-- 滑动日志窗口：每次请求一行（id 自增保证同毫秒多次调用各自计数）。
 CREATE TABLE IF NOT EXISTS rate_hits (
+	id     INTEGER PRIMARY KEY AUTOINCREMENT,
 	bucket TEXT NOT NULL,
 	key    TEXT NOT NULL,
-	ts     INTEGER NOT NULL,
-	PRIMARY KEY (bucket, key, ts)
+	ts     INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_rate_hits_bucket_key_ts ON rate_hits(bucket, key, ts);
 CREATE INDEX IF NOT EXISTS idx_rate_hits_ts ON rate_hits(ts);
 `)
 	if err != nil {
+		return err
+	}
+	// 迁移旧 rate_hits（复合主键 (bucket,key,ts)）：同毫秒请求被 INSERT OR IGNORE
+	// 合并成一条 → 计数偏低、限流失效。无 id 列则重建（限流数据瞬态，重建可接受）。
+	if err := s.recreateRateHitsIfLegacy(); err != nil {
 		return err
 	}
 	// 旧库迁移：progress.version 列（冲突检测基线；老数据视为版本 0）
@@ -187,8 +221,19 @@ WHERE s.token_hash = ? AND s.expires_at > ?`, hashToken(plain), now)
 	return &u, nil
 }
 
+// DeleteSession 幂等删除令牌会话。先查后删：令牌不存在（攻击者向 logout
+// 塞任意垃圾 Bearer）时不发起写事务，避免把单写者 SQLite 打成写锁热点。
 func (s *Store) DeleteSession(plain string) error {
-	_, err := s.db.Exec(`DELETE FROM sessions WHERE token_hash = ?`, hashToken(plain))
+	h := hashToken(plain)
+	var one int
+	err := s.db.QueryRow(`SELECT 1 FROM sessions WHERE token_hash = ?`, h).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`DELETE FROM sessions WHERE token_hash = ?`, h)
 	return err
 }
 
@@ -233,7 +278,7 @@ func (s *Store) AllowRateLimit(bucket, key string, limit int, window time.Durati
 	if count >= limit {
 		return false, nil // 延迟 Rollback 丢弃本次计数
 	}
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO rate_hits(bucket, key, ts) VALUES(?,?,?)`, bucket, key, now); err != nil {
+	if _, err := tx.Exec(`INSERT INTO rate_hits(bucket, key, ts) VALUES(?,?,?)`, bucket, key, now); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
