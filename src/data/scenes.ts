@@ -1,10 +1,28 @@
 /**
- * 主菜单配置：四个场景入口与操作说明。
+ * 主菜单配置：五个场景入口与操作说明。
  *
  * 场景标题与简介为游戏创作文本（非官方考据），供文化顾问整体替换：
  * 只改本文件字符串即可，菜单渲染逻辑不动。
  * 缩略图首版用 CSS 渐变占位，后续可替换为 public/assets 图片。
  */
+
+/**
+ * 打卡点中文名（打卡提示与场景交互点共用；id 与各场景 checkin 交互点一致）。
+ * 文化文本集中在此，待文化顾问审核。
+ */
+// REVIEW:checkin-labels（打卡点提示名，待文化顾问审核）
+export const CHECKIN_LABELS: Record<string, string> = {
+  pavilion: '四牌楼',
+  'shop-tcm': '回春药材铺',
+  'shop-bank': '万丰钱庄',
+  'shop-tea': '听雨茶楼',
+  'shop-cloth': '锦昌布行',
+  'shop-grain': '丰禾粮铺',
+  wharf: '古码头',
+  village: '流河寨',
+  'checkin-gate': '圩日牌坊',
+  'checkin-terrace': '梯田观景台',
+};
 export interface SceneConfig {
   id: string;
   title: string;

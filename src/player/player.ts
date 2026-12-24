@@ -38,12 +38,13 @@ export function resolveCollision(
   let hit = false;
   let px = nx;
   let pz = nz;
-  // 逐轴解算：把另一轴固定，测试本轴移动是否撞上
+  // 逐轴解算：X 轴用旧 z，Z 轴必须用已解算的 px（若用旧 x，斜向切入盒子角时
+  // 两轴各自在盒外通过、组合落入扩展 AABB，下一帧起两轴全被挡 → 永久锁死）
   for (const step of [
     { axis: 0 as const, fixed: z, moving: nx }, // X 轴
     { axis: 1 as const, fixed: x, moving: nz }, // Z 轴
   ]) {
-    const tryX = step.axis === 0 ? step.moving : x;
+    const tryX = step.axis === 0 ? step.moving : px;
     const tryZ = step.axis === 1 ? step.moving : z;
     let collide = false;
     for (const c of colliders) {

@@ -13,6 +13,15 @@ import (
 
 var usernameRe = regexp.MustCompile(`^[\p{Han}A-Za-z0-9_]{3,24}$`)
 
+// maxPasswordRunes：密码长度上限（防超长口令打满 scrypt 内存/CPU；128 位足够放长密码）。
+const maxPasswordRunes = 128
+
+func passwordTooLong(p string) bool { return utf8.RuneCountInString(p) > maxPasswordRunes }
+
+func writePasswordTooLong(w http.ResponseWriter) {
+	writeJSON(w, http.StatusBadRequest, map[string]any{"error": "密码不能超过 128 位", "code": "password_too_long"})
+}
+
 type authRequest struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
@@ -45,6 +54,10 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "密码至少 6 位", "code": "password_too_short"})
 		return
 	}
+	if passwordTooLong(req.Password) {
+		writePasswordTooLong(w)
+		return
+	}
 	hash, err := auth.Hash(req.Password)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "注册失败，请稍后再试", "code": "internal"})
@@ -66,6 +79,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req authRequest
 	if err := decodeBody(r, &req); err != nil {
 		writeDecodeError(w, err)
+		return
+	}
+	if passwordTooLong(req.Password) {
+		writePasswordTooLong(w)
 		return
 	}
 	u, err := s.st.UserByName(strings.TrimSpace(req.Username))

@@ -16,6 +16,7 @@ import { buildHumanoidGeo } from '../core/humanoid';
 import { SceneBase, type SceneEnv } from '../core/sceneBase';
 import type { SceneContext } from '../core/sceneManager';
 import { makeInteractStrategy, stageDialogId } from '../interactions/strategies';
+import { CHECKIN_LABELS } from '../data/scenes';
 import type { InteractDef } from '../core/types';
 
 /** 调色板（全场景统一暖灰红） */
@@ -87,12 +88,12 @@ export class SipailouScene extends SceneBase {
     const ground = planeMesh(120, 120, C.ground);
     ground.position.y = -0.02;
     this.scene.add(ground);
+    // 路面高于地面(-0.02)，两条路错开 0.004 避免十字共面 z-fighting
     const roadV = planeMesh(10, 120, C.road);
-    roadV.position.y = -0.01;
+    roadV.position.y = -0.012;
     this.scene.add(roadV);
     const roadH = planeMesh(120, 10, C.road);
-    roadH.rotation.x = -Math.PI / 2;
-    roadH.position.y = -0.01;
+    roadH.position.y = -0.008;
     this.scene.add(roadH);
   }
 
@@ -251,15 +252,14 @@ export class SipailouScene extends SceneBase {
 
   /** 街边空地草簇（低画质密度减半，P2-5）。 */
   private buildGrass(): void {
-    const d = this.scaleFor(this.quality);
-    this.registerInstanced(
-      buildGrassTufts(this.scene, 90, [-30, 30], [-32, 32], 11, d),
+    this.registerQualityDensity(
+      buildGrassTufts(this.scene, 90, [-30, 30], [-32, 32], 11),
     );
-    this.registerInstanced(
-      buildGrassTufts(this.scene, 40, [-34, -20], [-34, -22], 23, d),
+    this.registerQualityDensity(
+      buildGrassTufts(this.scene, 40, [-34, -20], [-34, -22], 23),
     );
-    this.registerInstanced(
-      buildGrassTufts(this.scene, 40, [20, 34], [22, 34], 31, d),
+    this.registerQualityDensity(
+      buildGrassTufts(this.scene, 40, [20, 34], [22, 34], 31),
     );
   }
 
@@ -301,7 +301,7 @@ export class SipailouScene extends SceneBase {
       { id: 'npc-east', label: '杂货铺掌柜', x: 17, z: 2, radius: 2.6, kind: 'npc' },
       { id: 'npc-north', label: '茶摊姑娘', x: -2, z: -17, radius: 2.6, kind: 'npc' },
       { id: 'stage', label: '彩调锣鼓点', x: 7, z: 7, radius: 2.8, kind: 'perform' },
-      { id: 'pavilion', label: '四牌楼打卡', x: 0, z: 8.4, radius: 2.2, kind: 'checkin' },
+      { id: 'pavilion', label: `${CHECKIN_LABELS.pavilion}打卡`, x: 0, z: 8.4, radius: 2.2, kind: 'checkin' },
     ];
     for (const d of defs) this.interactions.register(d);
     for (const c of this.colliders) this.player.addCollider(c);

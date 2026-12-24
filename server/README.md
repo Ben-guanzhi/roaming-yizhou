@@ -39,7 +39,7 @@ npm run dev
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `PORT` | `:8080` | 监听地址 |
-| `DB_PATH` | `server/data/roaming.db` | SQLite 文件 |
+| `DB_PATH` | `data/roaming.db` | SQLite 文件（相对 `server/` 启动目录；容器内由 `DB_PATH=/data/roaming.db` 覆盖） |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | 跨域白名单；同源部署设为空 |
 | `TOKEN_TTL_HOURS` | `720` | 登录有效期 |
 | `MIN_PASSWORD_LEN` | `6` | 密码最小长度 |

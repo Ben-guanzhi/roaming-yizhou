@@ -125,7 +125,7 @@ describe('竹林撒点（固定种子 + 避让）', () => {
       Math.abs(x - c.cx) < c.hx + R && Math.abs(z - c.cz) < c.hz + R;
     const STRUCT = [
       { cx: -12.5, cz: 14.5, hx: 4.5, hz: 2.5 },
-      { cx: 13, cz: -0.6, hx: 2.6, hz: 0.6 },
+      { cx: 13, cz: 2, hx: 2.5, hz: 2.5 },
     ];
     // 与场景实际竹丛一致（含河道附近竹丛，验证避让有效）
     for (const [gx, gz, n, seed] of [[-16, -30, 40, 101], [14, -12, 36, 138], [-18, 8, 44, 175], [16, 26, 40, 212]] as const) {

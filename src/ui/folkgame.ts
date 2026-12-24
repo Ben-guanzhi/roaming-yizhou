@@ -201,7 +201,7 @@ export class FolkGameUI {
   private memoryInputs: number[] = [];
   private memoryWeave = 0;
   private memoryDiamonds: HTMLElement[] = [];
-  private memoryPhase: 'show' | 'input' = 'show';
+  private memoryPhase: 'show' | 'input' | 'transition' = 'show';
   private memoryFails = 0;
   private memoryTimers: number[] = [];
 
@@ -228,6 +228,7 @@ export class FolkGameUI {
 
   /** 展示本轮纹样（菱形织格依序点亮），结束后进入复述阶段。 */
   private startMemoryRound(): void {
+    this.clearMemoryTimers();
     this.memoryPattern = generatePattern(MEMORY_CFG.rounds[this.memoryRound], MEMORY_CFG.colors);
     this.memoryInputs = [];
     this.memoryWeave = 0;
@@ -271,6 +272,8 @@ export class FolkGameUI {
         this.audio.collect();
         this.finish(true);
       } else {
+        this.memoryPhase = 'transition';
+        this.memoryInputs = [];
         this.memoryRound++;
         this.status.textContent = `第 ${this.memoryRound} 轮织好！下一轮纹样更长。`;
         const t = window.setTimeout(() => this.startMemoryRound(), 900);
@@ -280,6 +283,7 @@ export class FolkGameUI {
     }
     if (res.failed) {
       this.memoryFails++;
+      this.memoryPhase = 'transition';
       this.memoryInputs = [];
       // 织错：整排菱格闪红提示，随后重看本轮纹样
       this.memoryDiamonds.forEach((d) => d.classList.add('wrong'));

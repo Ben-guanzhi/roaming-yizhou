@@ -16,6 +16,7 @@ import { buildHumanoidGeo } from '../core/humanoid';
 import { SceneBase, type SceneEnv } from '../core/sceneBase';
 import type { SceneContext } from '../core/sceneManager';
 import { makeInteractStrategy, stageDialogId } from '../interactions/strategies';
+import { CHECKIN_LABELS } from '../data/scenes';
 import type { InteractDef } from '../core/types';
 
 /** 怀远调色板：青砖、黑瓦、白墙、木色招牌、暖黄灯光（公共色引用全局调色板） */
@@ -277,6 +278,8 @@ export class HuaiyuanScene extends SceneBase {
     const platform = boxMesh(9, 0.5, 6, C.wood);
     platform.position.set(0, 0.25, -43);
     this.scene.add(platform);
+    // 台基阻挡：玩家停在台口外，交互点在台前 (0, -40)（台前沿有效边界 -39.55，半径 3.0 可达）
+    this.colliders.push({ cx: 0, cz: -43, hx: 4.5, hz: 3 });
     const backdrop = buildMergedBoxGeometry([
       { x: 0, y: 2.6, z: 0, sx: 9.5, sy: 4.4, sz: 0.4, color: C.stageBackdrop },
       { x: 0, y: 5.1, z: 0, sx: 10.4, sy: 0.5, sz: 1.2, color: C.roof },
@@ -321,10 +324,9 @@ export class HuaiyuanScene extends SceneBase {
 
   /** 庭院与街边草簇（低画质密度减半，P2-5）。 */
   private buildGrass(): void {
-    const d = this.scaleFor(this.quality);
-    this.registerInstanced(buildGrassTufts(this.scene, 60, [-14, 14], [6, 14], 17, d));
-    this.registerInstanced(buildGrassTufts(this.scene, 60, [-14, 14], [-26, -14], 19, d));
-    this.registerInstanced(buildGrassTufts(this.scene, 50, [-22, -6], [16, 46], 29, d));
+    this.registerQualityDensity(buildGrassTufts(this.scene, 60, [-14, 14], [6, 14], 17));
+    this.registerQualityDensity(buildGrassTufts(this.scene, 60, [-14, 14], [-26, -14], 19));
+    this.registerQualityDensity(buildGrassTufts(this.scene, 50, [-22, -6], [16, 46], 29));
   }
 
   /** 街角与码头边行道树（实例化合并为 2 个 Draw Call）。 */
@@ -363,13 +365,13 @@ export class HuaiyuanScene extends SceneBase {
       // 5 家可交互商铺（打卡）——坐标必须在门面/柱廊侧（x=±4.8）：
       // 商铺碰撞体为 cx=±9.5, hx=4.3（x 占 5.2..13.8），玩家最多走到 ±4.75，
       // 若打卡点仍写在铺心 ±9.5，距离 5.0 > 交互半径 2.6，永远触发不了。
-      { id: 'shop-tcm', label: '回春药材铺', x: -4.8, z: -27, radius: 2.6, kind: 'checkin' },
-      { id: 'shop-bank', label: '万丰钱庄', x: 4.8, z: -5, radius: 2.6, kind: 'checkin' },
-      { id: 'shop-tea', label: '听雨茶楼', x: -4.8, z: 29, radius: 2.6, kind: 'checkin' },
-      { id: 'shop-cloth', label: '锦昌布行', x: 4.8, z: 21, radius: 2.6, kind: 'checkin' },
-      { id: 'shop-grain', label: '丰禾粮铺', x: 4.8, z: -27, radius: 2.6, kind: 'checkin' },
+      { id: 'shop-tcm', label: CHECKIN_LABELS['shop-tcm'], x: -4.8, z: -27, radius: 2.6, kind: 'checkin' },
+      { id: 'shop-bank', label: CHECKIN_LABELS['shop-bank'], x: 4.8, z: -5, radius: 2.6, kind: 'checkin' },
+      { id: 'shop-tea', label: CHECKIN_LABELS['shop-tea'], x: -4.8, z: 29, radius: 2.6, kind: 'checkin' },
+      { id: 'shop-cloth', label: CHECKIN_LABELS['shop-cloth'], x: 4.8, z: 21, radius: 2.6, kind: 'checkin' },
+      { id: 'shop-grain', label: CHECKIN_LABELS['shop-grain'], x: 4.8, z: -27, radius: 2.6, kind: 'checkin' },
       { id: 'stage', label: '彩调小舞台', x: 0, z: -40, radius: 3.0, kind: 'perform' },
-      { id: 'wharf', label: '古码头打卡', x: 0, z: 42.5, radius: 2.6, kind: 'checkin' },
+      { id: 'wharf', label: `${CHECKIN_LABELS.wharf}打卡`, x: 0, z: 42.5, radius: 2.6, kind: 'checkin' },
     ];
     for (const d of defs) this.interactions.register(d);
     for (const c of this.colliders) this.player.addCollider(c);

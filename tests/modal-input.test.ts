@@ -8,12 +8,13 @@
  *          （登录框打 WASD 驱动角色移动、空格被 preventDefault）。
  *
  * 用最小 DOM stub 驱动真实的 AccountPanel / DialogController / InputController，
- * 复刻 main.ts 的封锁链接线（不改生产代码）。
+ * 分派规则直接调用生产 gameFlow 纯函数（main.ts 使用同一份），不再复刻 if 链。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { AccountPanel } from '../src/ui/account';
 import { DialogController } from '../src/ui/dialog';
 import { InputController } from '../src/player/inputs';
+import { confirmIntent, escIntent, canTogglePhoto, type ModalSnapshot } from '../src/core/gameFlow';
 
 /** classList stub（面板/对话用 hidden）。 */
 class CL {
@@ -122,17 +123,21 @@ describe('模态互斥与输入守卫（真实控制器 + DOM stub）', () => {
     expect(dialog.isOpen).toBe(true);
   });
 
-  it('封锁链：账号面板打开时按 E 不推进对话、不触发交互（复刻 main.handleConfirm 分派）', () => {
+  it('封锁链（生产 gameFlow）：账号面板打开时按 E 不推进对话、不触发交互', () => {
     const account = new AccountPanel({
       onLogin: async () => null, onLogout: async () => {}, onDelete: async () => {}, onSync: async () => '',
     });
     const dialog = new DialogController(reg.get('dialog-overlay') as unknown as HTMLElement, () => account.close());
     let interacted = 0;
-    // 复刻 main.ts：handleConfirm = 对话打开→advance；其余模态→拦截；否则→交互
+    const snapshot = (): ModalSnapshot => ({
+      playing: true, account: account.isOpen, questPanel: false, folkGame: false,
+      dialog: dialog.isOpen, pause: false, photo: false,
+    });
+    // 与 main.handleConfirm 同构：决策来自 gameFlow.confirmIntent，此处只执行动作
     const handleConfirm = (): void => {
-      if (dialog.isOpen) { dialog.advance(); return; }
-      if (account.isOpen) return;
-      interacted++;
+      const action = confirmIntent(snapshot());
+      if (action === 'advance-dialog') dialog.advance();
+      else if (action === 'interact') interacted++;
     };
     account.open(null);
     handleConfirm();
@@ -145,6 +150,48 @@ describe('模态互斥与输入守卫（真实控制器 + DOM stub）', () => {
     expect(dialog.isOpen).toBe(false);
     handleConfirm(); // 无模态 → 正常交互
     expect(interacted).toBe(1); // 仅这次计入；对话推进不计交互
+  });
+
+  // ---- 模态决策矩阵（生产 gameFlow 纯函数） ----
+
+  const base = (): ModalSnapshot => ({
+    playing: true, account: false, questPanel: false, folkGame: false, dialog: false, pause: false, photo: false,
+  });
+
+  it('confirmIntent：对话优先；其余模态封锁；非游玩 ignore', () => {
+    expect(confirmIntent(base())).toBe('interact');
+    expect(confirmIntent({ ...base(), dialog: true })).toBe('advance-dialog');
+    expect(confirmIntent({ ...base(), dialog: true, account: true })).toBe('advance-dialog'); // 对话在最上层
+    expect(confirmIntent({ ...base(), account: true })).toBe('ignore');
+    expect(confirmIntent({ ...base(), questPanel: true })).toBe('ignore');
+    expect(confirmIntent({ ...base(), folkGame: true })).toBe('ignore');
+    expect(confirmIntent({ ...base(), pause: true })).toBe('ignore');
+    expect(confirmIntent({ ...base(), photo: true })).toBe('ignore');
+    expect(confirmIntent({ ...base(), playing: false })).toBe('ignore');
+  });
+
+  it('escIntent：按账号 > 任务 > 小游戏 > 对话 > 拍照 > 暂停的优先级关闭', () => {
+    expect(escIntent(base())).toBe('toggle-pause');
+    expect(escIntent({ ...base(), pause: true })).toBe('toggle-pause');
+    expect(escIntent({ ...base(), pause: true, photo: true })).toBe('exit-photo');
+    expect(escIntent({ ...base(), pause: true, photo: true, dialog: true })).toBe('close-dialog');
+    const folk = { ...base(), pause: true, photo: true, dialog: true, folkGame: true };
+    expect(escIntent(folk)).toBe('close-folk');
+    expect(escIntent({ ...folk, questPanel: true })).toBe('close-quest');
+    expect(escIntent({ ...folk, questPanel: true, account: true })).toBe('close-account');
+    expect(escIntent({ ...base(), account: true, playing: false })).toBe('ignore');
+    expect(escIntent({ ...base(), playing: false })).toBe('ignore');
+  });
+
+  it('canTogglePhoto：仅游玩中且无其它模态时允许；拍照态可再按 P 关闭', () => {
+    expect(canTogglePhoto(base())).toBe(true);
+    expect(canTogglePhoto({ ...base(), photo: true })).toBe(true);
+    expect(canTogglePhoto({ ...base(), playing: false })).toBe(false);
+    expect(canTogglePhoto({ ...base(), account: true })).toBe(false);
+    expect(canTogglePhoto({ ...base(), questPanel: true })).toBe(false);
+    expect(canTogglePhoto({ ...base(), dialog: true })).toBe(false);
+    expect(canTogglePhoto({ ...base(), folkGame: true })).toBe(false);
+    expect(canTogglePhoto({ ...base(), pause: true })).toBe(false);
   });
 
   // ---- P0-3：repeat 守卫与焦点过滤 ----

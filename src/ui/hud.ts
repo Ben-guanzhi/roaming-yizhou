@@ -45,6 +45,15 @@ export class HudController {
     this.root.classList.add('hidden');
     this.prompt.classList.add('hidden');
     this.interactBtn.style.display = 'none';
+    // 重置缓存与瞬时状态：回到主菜单/切换场景后旧的交互提示、toast 不得残留
+    this.lastTarget = null;
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.toast = null;
+    this.toastTimer = null;
+    this.lines = [];
+    this.lastKey = null;
+    this.questHud.textContent = '';
+    this.questHud.classList.add('hidden');
   }
 
   /** 显示/隐藏交互提示。label 为空则隐藏。重复设置同一 label 不重复写 DOM。 */

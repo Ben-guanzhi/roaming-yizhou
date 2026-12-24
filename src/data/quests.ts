@@ -1,5 +1,5 @@
 /**
- * 任务数据：6 条任务线的全部文案（标题 / 提示 / 奖励）。
+ * 任务数据：7 条任务线的全部文案（标题 / 提示 / 奖励）。
  *
  * 全部为游戏创作文本（非官方考据），供文化顾问整体替换：
  * 只改本文件的字符串即可，QuestDef 结构与引擎逻辑不动。
@@ -13,10 +13,10 @@ export const QUESTS: Record<string, QuestDef> = {
     id: 'sipailou',
     title: '四门寻声',
     steps: [
-      { type: 'talk', target: 'npc-south', hint: '南门外的阿婆：她说四门各有回声，先去南门听一听。' },
-      { type: 'talk', target: 'npc-east', hint: '东门杂货铺掌柜：东门的回声藏在买卖的旧账里。' },
-      { type: 'talk', target: 'npc-north', hint: '北门茶摊的姑娘：北门回声是茶香里的锣鼓。' },
-      { type: 'perform', target: 'stage', hint: '四段都听过了，到街心彩调锣鼓点敲一段，拼出老城旋律。' },
+      { type: 'talk', target: 'npc-south', hint: '南门外的阿婆：她说四门各有回声，先去南门听一听。', scene: 'sipailou' },
+      { type: 'talk', target: 'npc-east', hint: '东门杂货铺掌柜：东门的回声藏在买卖的旧账里。', scene: 'sipailou' },
+      { type: 'talk', target: 'npc-north', hint: '北门茶摊的姑娘：北门回声是茶香里的锣鼓。', scene: 'sipailou' },
+      { type: 'perform', target: 'stage', hint: '四段都听过了，到街心彩调锣鼓点敲一段，拼出老城旋律。', scene: 'sipailou' },
     ],
     reward: '集齐四门回声，老城旋律在耳畔响起——你拿到了「四门回声」印记。',
   },
@@ -24,11 +24,11 @@ export const QUESTS: Record<string, QuestDef> = {
     id: 'huaiyuan',
     title: '怀远寻味',
     steps: [
-      { type: 'talk', target: 'npc-p_attrice', hint: '码头边的豆腐圆婆婆：循着香味找齐三样小吃。' },
-      { type: 'collect', target: 'food-niuroutiao', hint: '找到牛肉条摊，取一串尝尝。' },
-      { type: 'collect', target: 'food-madagun', hint: '马打滚摊：糯米团裹豆粉，甜而不腻。' },
-      { type: 'collect', target: 'food-doufangyuan', hint: '豆腐圆摊：外酥里嫩，蘸辣椒水。' },
-      { type: 'perform', target: 'stage', hint: '三样小吃集齐，到彩调小舞台看一出戏，领怀远印章。' },
+      { type: 'talk', target: 'npc-p_attrice', hint: '码头边的豆腐圆婆婆：循着香味找齐三样小吃。', scene: 'huaiyuan' },
+      { type: 'collect', target: 'food-niuroutiao', hint: '找到牛肉条摊，取一串尝尝。', scene: 'huaiyuan' },
+      { type: 'collect', target: 'food-madagun', hint: '马打滚摊：糯米团裹豆粉，甜而不腻。', scene: 'huaiyuan' },
+      { type: 'collect', target: 'food-doufangyuan', hint: '豆腐圆摊：外酥里嫩，蘸辣椒水。', scene: 'huaiyuan' },
+      { type: 'perform', target: 'stage', hint: '三样小吃集齐，到彩调小舞台看一出戏，领怀远印章。', scene: 'huaiyuan' },
     ],
     reward: '怀远印章到手：老街的味道，从此记得。',
   },

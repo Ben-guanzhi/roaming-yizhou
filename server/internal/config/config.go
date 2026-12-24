@@ -12,7 +12,7 @@ import (
 type Config struct {
 	// HTTP 监听地址（默认 :8080）
 	Addr string
-	// SQLite 数据文件路径（默认 server/data/roaming.db）
+	// SQLite 数据文件路径（默认 data/roaming.db，相对启动目录；按 README 在 server/ 下启动即 server/data/roaming.db）
 	DBPath string
 	// 允许的跨域来源（逗号分隔；默认本地 Vite）
 	CORSOrigins []string
@@ -31,7 +31,7 @@ type Config struct {
 func Load() Config {
 	return Config{
 		Addr:           env("PORT", ":8080"),
-		DBPath:         env("DB_PATH", "server/data/roaming.db"),
+		DBPath:         env("DB_PATH", "data/roaming.db"),
 		CORSOrigins:    corsOrigins(),
 		TokenTTL:       time.Duration(envInt("TOKEN_TTL_HOURS", 720)) * time.Hour,
 		MinPasswordLen: envInt("MIN_PASSWORD_LEN", 6),
@@ -91,6 +91,7 @@ func splitEnv(k, def string) []string {
 }
 
 // corsOrigins：未设置则用本地默认；显式设为空（如生产同源部署）则返回空切片。
+// 通配 `*` 会被丢弃（带 Authorization 的 API 不允许任意来源，须显式列域名）。
 func corsOrigins() []string {
 	v, ok := os.LookupEnv("CORS_ORIGINS")
 	if !ok {
@@ -99,7 +100,7 @@ func corsOrigins() []string {
 	parts := strings.Split(v, ",")
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
-		if s := strings.TrimSpace(p); s != "" {
+		if s := strings.TrimSpace(p); s != "" && s != "*" {
 			out = append(out, s)
 		}
 	}

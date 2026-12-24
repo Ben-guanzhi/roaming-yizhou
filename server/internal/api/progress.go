@@ -91,6 +91,10 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request, u *
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请输入密码确认注销", "code": "password_required"})
 		return
 	}
+	if passwordTooLong(req.Password) {
+		writePasswordTooLong(w)
+		return
+	}
 	// 再认证：按当前用户重查密码哈希并校验（UserByID 已含 PasswordHash）
 	full, err := s.st.UserByID(u.ID)
 	if err != nil {

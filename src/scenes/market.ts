@@ -13,6 +13,7 @@ import { buildHumanoidGeo } from '../core/humanoid';
 import { GROUND_WARM, FOG_SKY, SKY_TOP_WARM, SKY_MID_WARM } from '../core/palette';
 import { SceneBase, type SceneEnv } from '../core/sceneBase';
 import { makeInteractStrategy, stageDialogId } from '../interactions/strategies';
+import { CHECKIN_LABELS } from '../data/scenes';
 
 const C = {
   stall: 0xb8734a, stall2: 0xa85a3a, roof: 0x8a4a32, canopy: 0xd05a3a,
@@ -204,7 +205,7 @@ export class MarketScene extends SceneBase {
   }
 
   private registerInteractions(): void {
-    // 碰撞体注册（与其余三场景一致：构建期收集，注册期一次性交给玩家）
+    // 碰撞体注册（与其余场景一致：构建期收集，注册期一次性交给玩家）
     for (const c of this.colliders) this.player.addCollider(c);
     this.interactions.register({
       id: 'npc-jiejie', label: '和圩日阿姐搭话', kind: 'npc',
@@ -228,7 +229,7 @@ export class MarketScene extends SceneBase {
       x: 0, z: -15, radius: 3.0, data: { game: 'memory', questTarget: 'game-memory' },
     });
     this.interactions.register({
-      id: 'checkin-gate', label: '在圩日牌坊下打卡', kind: 'checkin',
+      id: 'checkin-gate', label: `在${CHECKIN_LABELS['checkin-gate']}下打卡`, kind: 'checkin',
       x: 0, z: RING_R + 3, radius: 3.0,
     });
   }

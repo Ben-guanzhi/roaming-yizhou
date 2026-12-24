@@ -93,7 +93,8 @@ export class AudioFX {
 
 /**
  * 场景环境音乐：WebAudio 实时合成的背景氛围（零外部音频文件）。
- * 三个场景各一套音色：四牌楼=街市鼓点与锣，怀远=水岸拨弦，下枧河=河谷山歌与流水。
+ * 五个场景各一套音色：四牌楼=街市鼓点与锣，怀远=水岸拨弦，下枧河=河谷山歌与流水，
+ * 歌圩集市=节庆大鼓与锣，龙胜梯田=舒缓五声拨弦。
  * 音量与音效分离（master gain 很小），可被 soundOn 整体开关。
  */
 export type AmbientProfile = 'sipailou' | 'huaiyuan' | 'xiajian' | 'market' | 'longji';
@@ -189,13 +190,13 @@ export class AmbientMusic {
     const lookahead = 0.7;
     while (this.nextTime < ctx.currentTime + lookahead) {
       this.playStep(this.profile, this.nextTime);
-      const gap = this.profile === 'sipailou' ? 0.55 : this.profile === 'huaiyuan' ? 0.72 : this.profile === 'market' ? 0.4 : 0.46;
+      const gap = this.profile === 'sipailou' ? 0.55 : this.profile === 'huaiyuan' ? 0.72 : this.profile === 'market' ? 0.4 : this.profile === 'longji' ? 0.62 : 0.46;
       this.nextTime += gap;
       this.step++;
     }
   }
 
-  /** 单步：三种场景各一套合成节奏（五声音阶随机/循环，避免版权旋律）。 */
+  /** 单步：五个场景各一套合成节奏（五声音阶随机/循环，避免版权旋律）。 */
   private playStep(profile: AmbientProfile, t: number): void {
     const ctx = sharedAudioCtx()!;
     const master = this.master!;
@@ -232,6 +233,11 @@ export class AmbientMusic {
         note('sine', b, 0.09, 0.012);
         note('sine', b * 1.25, 0.09, 0.01, 0.11);
       }
+    } else if (profile === 'longji') {
+      // 龙胜梯田：舒缓五声拨弦（高低交替）+ 偶发远山回响泛音（区别于集市的节庆鼓点）
+      const f = PENTATONIC_LOW[(this.step + Math.floor(this.step / 3)) % PENTATONIC_LOW.length];
+      note('triangle', f, 0.55, 0.018);
+      if (this.step % 6 === 2) note('sine', PENTATONIC[this.step % PENTATONIC.length], 0.9, 0.008, 0.24);
     } else {
       // 歌圩集市：节庆大鼓脉冲 + 每 8 步一记锣 + 间歇唢呐式单音（泛化表达，待文化顾问审核）
       if (this.step % 2 === 0) note('sine', 120 + (this.step % 4) * 14, 0.2, 0.06);

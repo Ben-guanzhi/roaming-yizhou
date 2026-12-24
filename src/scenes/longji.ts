@@ -23,6 +23,7 @@ import { P, GROUND_COOL, FOG_COOL, SKY_TOP_COOL, SKY_MID_COOL } from '../core/pa
 import { SceneBase, type SceneEnv } from '../core/sceneBase';
 import type { SceneContext } from '../core/sceneManager';
 import { makeInteractStrategy, stageDialogId } from '../interactions/strategies';
+import { CHECKIN_LABELS } from '../data/scenes';
 import type { InteractDef } from '../core/types';
 
 /** 调色板（梯田凉绿调） */
@@ -239,9 +240,8 @@ export class LongjiScene extends SceneBase {
 
   /** 草簇：InstancedMesh，种子化撒点，低画质密度减半（只撒谷地内，避免插进梯田台地）。 */
   private buildGrass(): void {
-    const d = this.scaleFor(this.quality);
-    this.registerInstanced(buildGrassTufts(this.scene, 60, [-24, 24], [-20, 20], 7, d));
-    this.registerInstanced(buildGrassTufts(this.scene, 30, [-24, -14], [-20, -8], 19, d));
+    this.registerQualityDensity(buildGrassTufts(this.scene, 60, [-24, 24], [-20, 20], 7));
+    this.registerQualityDensity(buildGrassTufts(this.scene, 30, [-24, -14], [-20, -8], 19));
   }
 
   /** 远山色块：合并几何体，置于雾界内（fogFar 130）保证可见轮廓。 */
@@ -263,7 +263,7 @@ export class LongjiScene extends SceneBase {
   private registerInteractions(): void {
     const defs: InteractDef[] = [
       { id: 'npc-terraces', label: '和梯田阿姐搭话', kind: 'npc', x: 0, z: 0, radius: 2.6 },
-      { id: 'checkin-terrace', label: '梯田观景台打卡', kind: 'checkin', x: 18, z: -16, radius: 2.8 },
+      { id: 'checkin-terrace', label: `${CHECKIN_LABELS['checkin-terrace']}打卡`, kind: 'checkin', x: 18, z: -16, radius: 2.8 },
       { id: 'stage', label: '寨头彩调舞台', kind: 'perform', x: -16, z: 12, radius: 2.8 },
     ];
     for (const d of defs) this.interactions.register(d);

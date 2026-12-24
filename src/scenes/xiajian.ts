@@ -18,6 +18,7 @@ import { buildHumanoidGeo } from '../core/humanoid';
 import { SceneBase, type SceneEnv } from '../core/sceneBase';
 import type { SceneContext } from '../core/sceneManager';
 import { makeInteractStrategy, stageDialogId } from '../interactions/strategies';
+import { CHECKIN_LABELS } from '../data/scenes';
 import type { InteractDef } from '../core/types';
 
 const C = {
@@ -106,26 +107,31 @@ export function riverColliders(): Array<{ cx: number; cz: number; hx: number; hz
 /** 玩家碰撞半径（与 player.ts 的 PLAYER_RADIUS 一致；碰撞判定同款）。 */
 const PLAYER_RADIUS = 0.45;
 
-/** 场景内固定结构碰撞盒（寨子 + 对歌台后墙）：竹林/离筏需避开。 */
+/** 场景内固定结构碰撞盒（寨子 + 对歌台台基）：竹林/离筏需避开。 */
 const STRUCTURE_BOXES: Array<{ cx: number; cz: number; hx: number; hz: number }> = [
   { cx: -12.5, cz: 14.5, hx: 4.5, hz: 2.5 }, // 流河寨外圈
-  { cx: 13, cz: -0.6, hx: 2.6, hz: 0.6 },   // 对歌台后墙
+  { cx: 13, cz: 2, hx: 2.5, hz: 2.5 },      // 对歌台台基
 ];
 
 /**
  * 离筏上岸点：沿筏位置法线向外找第一个不落入任何碰撞体（水域/建筑）的位置。
  * 固定外推 5.0 在急弯处可能落进相邻河段水盒（轴分离解算对「起点已在盒内」永久判碰 → 锁死）。
- * 返回 null 表示 12 步内找不到安全点（调用方应保留原位并提示）。
+ * 返回 null 表示 12 步内找不到安全点（调用方回退到码头出生点并提示）。
  */
-export function raftExitPoint(p: { x: number; z: number; yaw: number }): { x: number; z: number } | null {
-  const nx = Math.cos(p.yaw + Math.PI / 2);
-  const nz = Math.sin(p.yaw + Math.PI / 2);
-  for (let d = 4; d <= 12; d += 0.5) {
-    const x = p.x + nx * d;
-    const z = p.z + nz * d;
-    const inRiver = riverColliders().some((c) => Math.abs(x - c.cx) < c.hx + PLAYER_RADIUS && Math.abs(z - c.cz) < c.hz + PLAYER_RADIUS);
-    const inStruct = STRUCTURE_BOXES.some((c) => Math.abs(x - c.cx) < c.hx + PLAYER_RADIUS && Math.abs(z - c.cz) < c.hz + PLAYER_RADIUS);
-    if (!inRiver && !inStruct) return { x, z };
+ export function raftExitPoint(p: { x: number; z: number; yaw: number }): { x: number; z: number } | null {
+  // 两侧法线均可上岸：单侧在急弯可能穿过河面落入相邻水盒或结构盒，尝试另一侧可避免锁死。
+  const normals = [
+    { nx: Math.cos(p.yaw + Math.PI / 2), nz: Math.sin(p.yaw + Math.PI / 2) },
+    { nx: Math.cos(p.yaw - Math.PI / 2), nz: Math.sin(p.yaw - Math.PI / 2) },
+  ];
+  for (const { nx, nz } of normals) {
+    for (let d = 4; d <= 12; d += 0.5) {
+      const x = p.x + nx * d;
+      const z = p.z + nz * d;
+      const inRiver = riverColliders().some((c) => Math.abs(x - c.cx) < c.hx + PLAYER_RADIUS && Math.abs(z - c.cz) < c.hz + PLAYER_RADIUS);
+      const inStruct = STRUCTURE_BOXES.some((c) => Math.abs(x - c.cx) < c.hx + PLAYER_RADIUS && Math.abs(z - c.cz) < c.hz + PLAYER_RADIUS);
+      if (!inRiver && !inStruct) return { x, z };
+    }
   }
   return null;
 }
@@ -274,6 +280,8 @@ export class XiajianScene extends SceneBase {
     if (exit) {
       this.player.teleport(exit.x, exit.z);
     } else {
+      // 找不到安全上岸点：玩家与筏一起回码头，不能留在河道碰撞盒内被锁死
+      this.player.teleport(SPAWN[0], SPAWN[1]);
       this.ctx.hud.showQuestDone('离岸太急，筏先靠回码头——稍后再试');
     }
     this.player.leaveRaft();
@@ -359,12 +367,11 @@ export class XiajianScene extends SceneBase {
 
   /** 河岸卵石 + 草地（实例化低成本点缀；撒在河道两侧，避免水面；低画质密度减半）。 */
   private buildBankStones(): void {
-    const d = this.scaleFor(this.quality);
-    this.registerInstanced(buildBankStones(this.scene, 40, [-30, -13], [-46, 42], 41, d));
-    this.registerInstanced(buildBankStones(this.scene, 40, [13, 30], [-46, 42], 43, d));
-    this.registerInstanced(buildGrassTufts(this.scene, 50, [-30, -14], [-28, 38], 47, d));
-    this.registerInstanced(buildGrassTufts(this.scene, 50, [14, 30], [-30, 40], 53, d));
-    this.registerInstanced(buildGrassTufts(this.scene, 40, [-30, -30], [-48, -26], 59, d));
+    this.registerQualityDensity(buildBankStones(this.scene, 40, [-30, -13], [-46, 42], 41));
+    this.registerQualityDensity(buildBankStones(this.scene, 40, [13, 30], [-46, 42], 43));
+    this.registerQualityDensity(buildGrassTufts(this.scene, 50, [-30, -14], [-28, 38], 47));
+    this.registerQualityDensity(buildGrassTufts(this.scene, 50, [14, 30], [-30, 40], 53));
+    this.registerQualityDensity(buildGrassTufts(this.scene, 40, [-30, -30], [-48, -26], 59));
   }
 
   /** 喀斯特峰林：两岸成簇的锥形山体（两色 InstancedMesh）。 */
@@ -484,8 +491,8 @@ export class XiajianScene extends SceneBase {
     const step = boxMesh(2.4, 0.25, 1.2, C.wood);
     step.position.set(13, 0.12, 4.9);
     this.scene.add(step);
-    // 台后阻挡
-    this.colliders.push({ cx: 13, cz: -0.6, hx: 2.6, hz: 0.6 });
+    // 台基阻挡（整台，防止玩家走进 0.5 高台面造成模型穿插）；交互点在台东侧
+    this.colliders.push({ cx: 13, cz: 2, hx: 2.5, hz: 2.5 });
   }
 
   /** 竹筏：筏身（竹捆）+ 撑筏篙。 */
@@ -521,8 +528,8 @@ export class XiajianScene extends SceneBase {
       { id: 'raft', label: '登上竹筏', x: 0, z: -46, radius: 3.2, kind: 'raft' },
       { id: 'song-verse-2', label: '对歌台下的纸条', x: 13, z: 5, radius: 2.6, kind: 'collect' },
       { id: 'song-verse-3', label: '流河寨屋檐的纸条', x: -13, z: 12, radius: 2.6, kind: 'collect' },
-      { id: 'stage', label: '对歌台', x: 13, z: 0.5, radius: 2.8, kind: 'song' },
-      { id: 'village', label: '流河寨打卡', x: -9.5, z: 12, radius: 2.6, kind: 'checkin' },
+      { id: 'stage', label: '对歌台', x: 16.4, z: 2, radius: 2.6, kind: 'song' },
+      { id: 'village', label: `${CHECKIN_LABELS.village}打卡`, x: -9.5, z: 12, radius: 2.6, kind: 'checkin' },
     ];
     for (const d of defs) this.interactions.register(d);
     this.raftDef = this.interactions.defsOf().find((d) => d.id === 'raft')!;

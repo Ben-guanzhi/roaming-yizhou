@@ -1,5 +1,5 @@
 /**
- * 场景基类：四个场景共用的骨架（资源登记、碰撞收集、交互注册、
+ * 场景基类：五个场景共用的骨架（资源登记、碰撞收集、交互注册、
  * 公共 update 动画、dispose 模板）与画质缩放钩子。
  *
  * 资源策略（P2-1）：登记即释放。场景构建期产生的一切资源经
@@ -46,6 +46,7 @@ export abstract class SceneBase implements SceneModule {
   protected quality: 'low' | 'high' = 'high';
   private geos: THREE.BufferGeometry[] = [];
   private instanced: THREE.InstancedMesh[] = [];
+  private qualityScaled: Array<{ im: THREE.InstancedMesh; full: number }> = [];
   private ownedMats: THREE.Material[] = [];
   private npcGroups: THREE.Object3D[] = [];
   private cloudGroup: THREE.Group | null = null;
@@ -136,6 +137,27 @@ export abstract class SceneBase implements SceneModule {
     this.instanced.push(im);
   }
 
+  /**
+   * 登记受画质密度影响的实例网格:按满密度构建并记录原始数量,
+   * 绘制数量随画质缩放(局内切换画质可即时生效并恢复)。
+   */
+  protected registerQualityDensity(im: THREE.InstancedMesh): void {
+    this.qualityScaled.push({ im, full: im.count });
+    this.registerInstanced(im);
+    this.applyDensity(this.quality);
+  }
+
+  private applyDensity(q: 'low' | 'high'): void {
+    const k = this.scaleFor(q);
+    for (const { im, full } of this.qualityScaled) im.count = Math.max(1, Math.round(full * k));
+  }
+
+  /** 局内切换画质:更新密度;水面顶点动画等读取 this.quality 的逻辑随之生效。 */
+  setQuality(q: 'low' | 'high'): void {
+    this.quality = q;
+    this.applyDensity(q);
+  }
+
   /** 场景独占的附加材质（共享缓存材质无需登记）。 */
   protected registerOwnedMat(m: THREE.Material): void {
     this.ownedMats.push(m);
@@ -166,6 +188,7 @@ export abstract class SceneBase implements SceneModule {
       im.dispose();
     }
     this.instanced.length = 0;
+    this.qualityScaled.length = 0;
     for (const m of this.ownedMats) m.dispose();
     this.ownedMats.length = 0;
 this.colliders.length = 0;

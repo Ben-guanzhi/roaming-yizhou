@@ -69,6 +69,32 @@ describe('HUD 任务线渲染（触屏折叠）', () => {
     expect(box.classList.contains('hidden')).toBe(true);
   });
 
+  it('hide 清理残留：提示、toast 与任务缓存清空；重新 show 后旧任务不复活', () => {
+    const { doc, els } = makeDoc(['interact-prompt', 'interact-label', 'interact-btn', 'quest-hud', 'hud']);
+    vi.stubGlobal('document', doc);
+    vi.stubGlobal('window', { setTimeout: () => 0, clearTimeout: () => {} });
+    const hud = new HudController(() => {});
+    const box = els['quest-hud']!;
+    hud.show();
+    hud.setInteractTarget('按 E 与阿婆交谈');
+    hud.setQuestLines(LINES);
+    hud.showQuestDone('打卡成功');
+    expect(box.textContent).toContain('打卡成功');
+    expect(els['interact-prompt']!.classList.contains('hidden')).toBe(false);
+    hud.hide();
+    expect(els['hud']!.classList.contains('hidden')).toBe(true);
+    expect(els['interact-prompt']!.classList.contains('hidden')).toBe(true);
+    expect(els['interact-btn']!.style.display).toBe('none');
+    expect(box.textContent).toBe('');
+    expect(box.classList.contains('hidden')).toBe(true);
+    // 重新 show 但尚未设新任务线：旧 toast / 旧任务不得复活
+    hud.show();
+    expect(box.textContent).not.toContain('打卡成功');
+    hud.setQuestLines(LINES);
+    expect(box.textContent).toContain('A线');
+    expect(box.textContent).not.toContain('打卡成功');
+  });
+
   it('任务文案原样经 textContent 写入：不拼 HTML（XSS 不成立）', () => {
     const { hud, box } = setup(false);
     const payload = '<img src=x onerror=alert(1)>';

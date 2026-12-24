@@ -333,6 +333,12 @@ func newStaticServer(t *testing.T) (*httptest.Server, string) {
 	if err := os.WriteFile(filepath.Join(dir, "app.js"), []byte("console.log(1)"), 0o644); err != nil {
 		t.Fatalf("write app.js: %v", err)
 	}
+	if err := os.MkdirAll(filepath.Join(dir, "assets"), 0o755); err != nil {
+		t.Fatalf("mkdir assets: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "assets", "app-abc123.js"), []byte("console.log(2)"), 0o644); err != nil {
+		t.Fatalf("write hashed asset: %v", err)
+	}
 	s := New(config.Config{CORSOrigins: []string{"http://localhost:5173"}, TokenTTL: time.Hour, MinPasswordLen: 6}, st)
 	t.Cleanup(s.Close)
 	s.HandleStatic(dir)
@@ -365,6 +371,96 @@ func TestStaticServingAndFallback(t *testing.T) {
 	body2, _ := io.ReadAll(res2.Body)
 	if !strings.Contains(string(body2), "SPA") {
 		t.Fatalf("SPA 回退应返回 index.html，得到 %q", body2)
+	}
+}
+
+// 回归：缺失资源 404 不回退 index；哈希资源 immutable；index/SPA 深链 no-cache。
+func TestStaticNotFoundAndCacheHeaders(t *testing.T) {
+	ts, _ := newStaticServer(t)
+	get := func(p string) (*http.Response, string) {
+		req, _ := http.NewRequest(http.MethodGet, ts.URL+p, nil)
+		res, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatalf("get %s: %v", p, err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		return res, string(body)
+	}
+	for _, p := range []string{"/assets/missing.js", "/missing.png", "/assets/nope"} {
+		res, body := get(p)
+		if res.StatusCode != http.StatusNotFound {
+			t.Fatalf("%s 应 404，得到 %d (%q)", p, res.StatusCode, body)
+		}
+		if strings.Contains(body, "SPA") {
+			t.Fatalf("%s 不应回退 index: %q", p, body)
+		}
+	}
+	res, body := get("/api/v1/unknown")
+	if res.StatusCode != http.StatusNotFound || strings.Contains(body, "SPA") || !strings.Contains(body, "not_found") {
+		t.Fatalf("未知 API 应 JSON 404，得到 %d %q", res.StatusCode, body)
+	}
+	res, body = get("/some/spa/route")
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, "SPA") {
+		t.Fatalf("SPA 深链应回退 index，得到 %d %q", res.StatusCode, body)
+	}
+	if got := res.Header.Get("Cache-Control"); got != "no-cache" {
+		t.Fatalf("index 应 no-cache，得到 %q", got)
+	}
+	res, _ = get("/assets/app-abc123.js")
+	if res.StatusCode != http.StatusOK || !strings.Contains(res.Header.Get("Cache-Control"), "immutable") {
+		t.Fatalf("哈希资源应 200 immutable，得到 %d %q", res.StatusCode, res.Header.Get("Cache-Control"))
+	}
+	res, _ = get("/app.js")
+	if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != "public, max-age=3600" {
+		t.Fatalf("普通静态应短缓存，得到 %d %q", res.StatusCode, res.Header.Get("Cache-Control"))
+	}
+}
+
+// 回归：误配 CORS_ORIGINS=* 不得放行任意来源（带 Bearer 的 API 必须显式白名单）。
+func TestCORSRejectsWildcard(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "cors.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	s := New(config.Config{CORSOrigins: []string{"*"}, TokenTTL: time.Hour, MinPasswordLen: 6}, st)
+	t.Cleanup(s.Close)
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	req, _ := http.NewRequest(http.MethodOptions, ts.URL+"/api/v1/health", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	res, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatalf("preflight: %v", err)
+	}
+	defer res.Body.Close()
+	if got := res.Header.Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("通配配置不应回显 Origin，得到 %q", got)
+	}
+}
+
+// 回归：超长密码/令牌在进入 scrypt / 查库前被拒（防 CPU 与 DB 滥用）。
+func TestPasswordAndTokenLengthLimits(t *testing.T) {
+	_, ts := newTestServer(t)
+	long := strings.Repeat("a", maxPasswordRunes+1)
+	res, out := do(t, ts, http.MethodPost, "/api/v1/auth/register", "", map[string]string{"username": "长密码用户", "password": long})
+	if res.StatusCode != http.StatusBadRequest || out["code"] != "password_too_long" {
+		t.Fatalf("超长注册密码应 400 password_too_long，得到 %d %v", res.StatusCode, out)
+	}
+	res, out = do(t, ts, http.MethodPost, "/api/v1/auth/login", "", map[string]string{"username": "长密码用户", "password": long})
+	if res.StatusCode != http.StatusBadRequest || out["code"] != "password_too_long" {
+		t.Fatalf("超长登录密码应 400 password_too_long，得到 %d %v", res.StatusCode, out)
+	}
+	token := register(t, ts, "边界密码", strings.Repeat("b", maxPasswordRunes))
+	res, out = do(t, ts, http.MethodDelete, "/api/v1/account", token, map[string]string{"password": long})
+	if res.StatusCode != http.StatusBadRequest || out["code"] != "password_too_long" {
+		t.Fatalf("超长注销密码应 400 password_too_long，得到 %d %v", res.StatusCode, out)
+	}
+	longToken := strings.Repeat("f", maxTokenLen+1)
+	res, out = do(t, ts, http.MethodGet, "/api/v1/auth/me", longToken, nil)
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("超长令牌应 401，得到 %d %v", res.StatusCode, out)
 	}
 }
 

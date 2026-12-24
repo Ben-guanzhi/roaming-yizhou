@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { Renderer, isWebGLAvailable } from './core/renderer';
 import { SceneManager } from './core/sceneManager';
+import { confirmIntent, escIntent, canTogglePhoto, type ModalSnapshot } from './core/gameFlow';
 import { loadProgress, saveProgress, clearProgress, type ProgressData } from './core/persistence';
 import { CloudClient, mergeProgress, overwriteCloudProgress, API_BASE } from './core/cloud';
 import { AccountPanel } from './ui/account';
@@ -23,7 +24,7 @@ import type { QuestDef, QuestStepType } from './interactions/quests';
 import { dispatchInteractResult, type InteractEnvironment, type QuestAdvance } from './interactions/dispatch';
 import { QUESTS } from './data/quests';
 import type { DialogData } from './data/npc';
-import { sceneTitle } from './data/scenes';
+import { sceneTitle, CHECKIN_LABELS } from './data/scenes';
 import { SipailouScene } from './scenes/sipailou';
 import { HuaiyuanScene } from './scenes/huaiyuan';
 import { XiajianScene } from './scenes/xiajian';
@@ -88,20 +89,6 @@ window.addEventListener('webgl-context-restored', () => {
   const e = document.getElementById('webgl-error');
   if (e) e.classList.add('hidden');
 });
-
-/** 打卡点中文名（checkin 提示用）。 */
-const CHECKIN_LABELS: Record<string, string> = {
-  pavilion: '四牌楼',
-  'shop-tcm': '回春药材铺',
-  'shop-bank': '万丰钱庄',
-  'shop-tea': '听雨茶楼',
-  'shop-cloth': '锦昌布行',
-  'shop-grain': '丰禾粮铺',
-  wharf: '古码头',
-  village: '流河寨',
-  'checkin-gate': '圩日牌坊',
-  'checkin-terrace': '梯田观景台',
-};
 
 class Game implements InteractEnvironment {
   private renderer: Renderer;
@@ -331,10 +318,23 @@ class Game implements InteractEnvironment {
     this.hud.setQuestLines(this.activeQuestLines());
   }
 
+  /** 模态状态快照（供 gameFlow 纯函数决策）。 */
+  private modalSnapshot(): ModalSnapshot {
+    return {
+      playing: this.manager.playing,
+      account: this.account.isOpen,
+      questPanel: this.questPanel.isOpen,
+      folkGame: this.folkGame.isActive,
+      dialog: this.dialog.isOpen,
+      pause: this.pause.isOpen,
+      photo: this.photo.isActive,
+    };
+  }
+
   /** 当前是否有模态覆盖层打开（账号面板 / 任务面板 / 民俗小游戏 / 对话 / 暂停 / 拍照）。 */
   private anyModalOpen(): boolean {
-    return this.account.isOpen || this.questPanel.isOpen || this.folkGame.isActive
-      || this.dialog.isOpen || this.pause.isOpen || this.photo.isActive;
+    const s = this.modalSnapshot();
+    return s.account || s.questPanel || s.folkGame || s.dialog || s.pause || s.photo;
   }
 
   /** 指针/滚轮是否应冻结：未进入场景或非拍照模态打开时冻结（拍照模式保留自由视角）。 */
@@ -345,12 +345,9 @@ class Game implements InteractEnvironment {
 
   /** E / 空格 / 交互按钮的统一确认入口：按当前模态分派。 */
   private handleConfirm(): void {
-    if (!this.manager.playing) return;
-    // 对话打开时，E / 点击用于推进台词（sequence 模式下一条；options 模式忽略，必须点选项）
-    if (this.dialog.isOpen) { this.dialog.advance(); return; }
-    // 其余任何模态（账号 / 任务面板 / 暂停 / 拍照 / 小游戏）打开时，E 不做交互
-    if (this.anyModalOpen()) return;
-    this.handleInteract();
+    const action = confirmIntent(this.modalSnapshot());
+    if (action === 'advance-dialog') this.dialog.advance();
+    else if (action === 'interact') this.handleInteract();
   }
 
   /** E 键 / 按钮：触发最近交互点。 */
@@ -525,6 +522,7 @@ class Game implements InteractEnvironment {
     const next = q ?? (this.progress.quality === 'low' ? 'high' : 'low');
     this.progress.quality = next;
     this.renderer.setQuality(next);
+    this.manager.module?.setQuality?.(next);
     this.persist();
     this.syncMenuButtons();
   }
@@ -604,6 +602,7 @@ class Game implements InteractEnvironment {
     this.dialog.close();
     this.hud.hide();
     this.folkGame.close();
+    this.ambient.stop();
     this.ui.showLoading('回到主菜单…');
     await this.manager.backToMenu(this.loadingUI());
     this.ui.hideLoading();
@@ -613,20 +612,23 @@ class Game implements InteractEnvironment {
 
   /** Esc 统一分派：按「最上层模态优先」关闭，无任何模态时开/关暂停面板（不叠加）。 */
   private handleEsc(): void {
-    if (!this.manager.playing) return;
-    if (this.account.isOpen) { this.account.close(); return; }
-    if (this.questPanel.isOpen) { this.questPanel.hide(); return; }
-    if (this.folkGame.isActive) { this.folkGame.close(); return; }
-    if (this.dialog.isOpen) { this.dialog.close(); return; }
-    if (this.photo.isActive) { this.photo.set(false); return; }
-    if (this.pause.isOpen) this.pause.close();
-    else this.pause.open(this.progress);
+    switch (escIntent(this.modalSnapshot())) {
+      case 'close-account': this.account.close(); break;
+      case 'close-quest': this.questPanel.hide(); break;
+      case 'close-folk': this.folkGame.close(); break;
+      case 'close-dialog': this.dialog.close(); break;
+      case 'exit-photo': this.photo.set(false); break;
+      case 'toggle-pause':
+        if (this.pause.isOpen) this.pause.close();
+        else this.pause.open(this.progress);
+        break;
+      default: break;
+    }
   }
 
   /** P 键：拍照模式开关；其他模态打开时不切换（避免输入中误触/叠加）。 */
   private togglePhoto(): void {
-    if (this.account.isOpen || this.questPanel.isOpen || this.dialog.isOpen
-      || this.folkGame.isActive || this.pause.isOpen) return;
+    if (!canTogglePhoto(this.modalSnapshot())) return;
     this.photo.toggle();
   }
 }

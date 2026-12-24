@@ -17,6 +17,8 @@ export interface SceneModule {
   readonly scene: THREE.Scene;
   /** 交互注册表（场景可交互时提供；只读语义） */
   readonly interactions?: InteractionRegistry;
+  /** 局内切换画质时由总装调用（可选；场景据此更新实例密度 / 水面动画档位）。 */
+  setQuality?(q: 'low' | 'high'): void;
   create(ctx: SceneContext): void;
   update(dt: number): void;
   dispose(ctx: SceneContext): void;

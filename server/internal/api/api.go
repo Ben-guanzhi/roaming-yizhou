@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -66,8 +67,16 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) setCORS(w http.ResponseWriter, r *http.Request) {
 	origin := r.Header.Get("Origin")
+	if origin == "" || len(s.cfg.CORSOrigins) == 0 {
+		return
+	}
+	w.Header().Add("Vary", "Origin")
 	for _, allowed := range s.cfg.CORSOrigins {
-		if allowed == "*" || strings.EqualFold(allowed, origin) {
+		// 禁止通配：`*` 即使误配置也不生效（API 带 Bearer 令牌，来源必须显式白名单）
+		if allowed == "" || allowed == "*" {
+			continue
+		}
+		if strings.EqualFold(allowed, origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
@@ -106,18 +115,41 @@ func (s *Server) HandleStatic(dir string) {
 	fs := http.FileServer(http.Dir(root))
 	index := filepath.Join(root, "index.html")
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		// 未知 API 路由不落入 SPA 回退（JSON 404）
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "接口不存在", "code": "not_found"})
+			return
+		}
 		cleaned := filepath.Clean("/" + r.URL.Path) // 去前导 /、折叠 .. 与 .
 		p := filepath.Join(root, cleaned)
 		// 防穿越：join 结果必须仍在 root 内（`..` 被 Clean 折叠后不会越界，此处双保险）
-		if !strings.HasPrefix(p, root+string(filepath.Separator)) && p != root {
+		inRoot := strings.HasPrefix(p, root+string(filepath.Separator)) || p == root
+		found := false
+		if inRoot {
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				found = true
+			}
+		}
+		// 资源路径（/assets/ 或带扩展名）缺失时返回 404，不回退 index.html：
+		// 否则 /assets/missing.js 会得到 200 text/html（MIME 报错且 CDN 误缓存）。
+		isAsset := r.URL.Path == "/assets" || strings.HasPrefix(r.URL.Path, "/assets/") || path.Ext(r.URL.Path) != ""
+		if !found {
+			if isAsset {
+				http.NotFound(w, r)
+				return
+			}
 			w.Header().Set("Cache-Control", "no-cache")
 			http.ServeFile(w, r, index)
 			return
 		}
-		if st, err := os.Stat(p); err != nil || st.IsDir() {
+		// Vite 产物带内容哈希可长缓存；index 不缓存；其余静态文件短缓存。
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/assets/"):
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		case strings.EqualFold(filepath.Ext(p), ".html"):
 			w.Header().Set("Cache-Control", "no-cache")
-			http.ServeFile(w, r, index)
-			return
+		default:
+			w.Header().Set("Cache-Control", "public, max-age=3600")
 		}
 		fs.ServeHTTP(w, r)
 	})
@@ -176,10 +208,17 @@ func (s *Server) authed(next func(http.ResponseWriter, *http.Request, *store.Use
 	}
 }
 
+// maxTokenLen：服务端令牌为 64 位十六进制；超长头直接视为无效，避免拿超长字符串查库。
+const maxTokenLen = 128
+
 func bearerToken(r *http.Request) string {
 	h := r.Header.Get("Authorization")
 	if len(h) > 7 && strings.EqualFold(h[:7], "bearer ") {
-		return strings.TrimSpace(h[7:])
+		t := strings.TrimSpace(h[7:])
+		if len(t) > maxTokenLen {
+			return ""
+		}
+		return t
 	}
 	return ""
 }
