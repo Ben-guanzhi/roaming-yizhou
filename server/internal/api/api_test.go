@@ -623,6 +623,34 @@ func TestCORSHeaders(t *testing.T) {
 	}
 }
 
+// F1 回归：携带垃圾/无效 Bearer 令牌的受保护端点应返回 401，而非 500（无写入放大，不触及单 SQLite 写者）。
+func TestInvalidTokenAuthMe401(t *testing.T) {
+	_, ts := newTestServer(t)
+	res, out := do(t, ts, http.MethodGet, "/api/v1/auth/me", "garbage-token-that-never-exists", nil)
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("无效令牌访问 /me 应 401，得到 %d %v", res.StatusCode, out)
+	}
+	if out["code"] != "token_invalid" {
+		t.Fatalf("无效令牌应返回 code token_invalid，得到 %v", out["code"])
+	}
+}
+
+// F3 回归：不带尾斜杠的 /api 应返回 JSON 404，而非 SPA index.html（200 text/html）。
+func TestApiNoSlashReturns404JSON(t *testing.T) {
+	s, ts := newTestServer(t)
+	_ = s
+	res, out := do(t, ts, http.MethodGet, "/api", "", nil)
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /api 应 404 JSON，得到 %d %v", res.StatusCode, out)
+	}
+	if ct := res.Header.Get("Content-Type"); ct != "application/json; charset=utf-8" && ct != "application/json" {
+		t.Fatalf("/api 应返回 JSON Content-Type，得到 %q", ct)
+	}
+	if out["code"] != "not_found" {
+		t.Fatalf("/api 应返回 code not_found，得到 %v", out["code"])
+	}
+}
+
 // 回归：过期令牌在 API 层返回 401（store 层 TestSessionExpiry 已覆盖，此处验证 HTTP 链路）。
 func TestExpiredTokenAPI(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "expired.db"))
@@ -645,5 +673,37 @@ func TestExpiredTokenAPI(t *testing.T) {
 	res, _ := do(t, ts, http.MethodGet, "/api/v1/progress", plain, nil)
 	if res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("过期令牌应 401，得到 %d", res.StatusCode)
+	}
+}
+
+// F2 回归：并发注销时，账号已不存在应返回 409 而非 500。
+func TestDeleteAccountGone409(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "delete409.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	// 创建并立即删除该用户，使 UserByID 返回 ErrUserNotFound，模拟并发注销后的状态。
+	u, err := st.CreateUser("并发客", "secret123")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	if err := st.DeleteUser(u.ID); err != nil {
+		t.Fatalf("DeleteUser: %v", err)
+	}
+	s := New(config.Config{CORSOrigins: []string{"http://localhost:5173"}, TokenTTL: time.Hour, MinPasswordLen: 6}, st)
+	t.Cleanup(s.Close)
+	body := strings.NewReader(`{"password":"secret123"}`)
+	req := httptest.NewRequest(http.MethodDelete, "http://localhost/api/v1/account", body)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.handleDeleteAccount(w, req, u)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("账号已不存在注销应 409，得到 %d body=%s", w.Code, w.Body.String())
+	}
+	var out map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	if out["code"] != "account_gone" {
+		t.Fatalf("应返回 code account_gone，得到 %v", out["code"])
 	}
 }

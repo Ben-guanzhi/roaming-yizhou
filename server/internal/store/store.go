@@ -44,6 +44,10 @@ func Open(path string) (*Store, error) {
 	if err := s.migrate(); err != nil {
 		return nil, err
 	}
+	// 启动时清理已过期会话，避免过期行长期累积（查询层已用 expires_at > now 过滤，此处仅做磁盘回收）
+	if _, err := s.db.Exec(`DELETE FROM sessions WHERE expires_at <= ?`, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -168,7 +172,8 @@ WHERE s.token_hash = ? AND s.expires_at > ?`, hashToken(plain), now)
 	var created string
 	if err := row.Scan(&u.ID, &u.Username, &created); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			_, _ = s.db.Exec(`DELETE FROM sessions WHERE token_hash = ? AND expires_at <= ?`, hashToken(plain), now)
+			// 不再在此处发起写入：无效/过期令牌均不命中，DELETE 对垃圾令牌是无效写，
+			// 会被放大为针对单 SQLite 写者的 DoS。过期行由 Open() 启动清理回收。
 			return nil, ErrTokenInvalid
 		}
 		return nil, err

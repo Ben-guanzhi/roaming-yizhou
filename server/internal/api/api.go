@@ -88,6 +88,9 @@ func (s *Server) setCORS(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	s.mux.HandleFunc("GET /api", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "接口不存在", "code": "not_found"})
+	})
 	s.mux.HandleFunc("POST /api/v1/auth/register", s.limit(s.handleRegister))
 	s.mux.HandleFunc("POST /api/v1/auth/login", s.limit(s.handleLogin))
 	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
@@ -115,8 +118,8 @@ func (s *Server) HandleStatic(dir string) {
 	fs := http.FileServer(http.Dir(root))
 	index := filepath.Join(root, "index.html")
 	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		// 未知 API 路由不落入 SPA 回退（JSON 404）
-		if strings.HasPrefix(r.URL.Path, "/api/") {
+		// 未知 API 路由不落入 SPA 回退（JSON 404）：匹配 /api/ 以及不带尾斜杠的 /api
+		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api" {
 			writeJSON(w, http.StatusNotFound, map[string]any{"error": "接口不存在", "code": "not_found"})
 			return
 		}

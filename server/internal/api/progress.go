@@ -98,6 +98,10 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request, u *
 	// 再认证：按当前用户重查密码哈希并校验（UserByID 已含 PasswordHash）
 	full, err := s.st.UserByID(u.ID)
 	if err != nil {
+		if errors.Is(err, store.ErrUserNotFound) {
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "账号已不存在，注销被拒绝", "code": "account_gone"})
+			return
+		}
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "注销失败", "code": "internal"})
 		return
 	}
