@@ -114,7 +114,7 @@ export class HuaiyuanScene extends SceneBase {
     this.buildGrass();
     this.registerInteractions();
     ctx.player.teleport(0, 30);
-    ctx.player.setWorldBounds({ minX: -105, maxX: 105, minZ: -105, maxZ: 105 });
+    ctx.player.setWorldBoundaryColliders({ minX: -105, maxX: 105, minZ: -105, maxZ: 105 });
   }
 
   update(_dt: number): void {

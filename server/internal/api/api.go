@@ -301,7 +301,7 @@ func writeDecodeError(w http.ResponseWriter, err error) {
 	writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式错误", "code": "bad_request"})
 }
 
-// rateLimiter：持久化固定窗口计数（SQLite rate_limits，重启不丢）。
+// rateLimiter：持久化滑动日志窗口（SQLite rate_hits，重启不丢、无窗口边界 2× 突发）。
 // bucket 区分限流器（auth/progress/delete），key 为 IP 或用户 ID。
 type rateLimiter struct {
 	st     *store.Store
@@ -341,8 +341,8 @@ func (rl *rateLimiter) gc() {
 		case <-rl.stopCh:
 			return
 		case <-t.C:
-			// 删除早于 2 窗口的记录：当前/上一窗口的计数仍可能被读取，更旧的一定失效。
-			if _, err := rl.st.DeleteRateLimitsBefore(time.Now().Add(-2 * rl.win).Unix()); err != nil {
+			// 删除早于当前窗口的记录：滑动窗口只统计 ts > now-win，更旧的命中一定失效。
+			if _, err := rl.st.DeleteRateLimitsBefore(time.Now().Add(-rl.win).UnixMilli()); err != nil {
 				log.Printf("rate limit gc error (%s): %v", rl.bucket, err)
 			}
 		}

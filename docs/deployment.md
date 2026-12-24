@@ -7,13 +7,19 @@
 
 ## 1. 限流持久化：三选一对比
 
-当前实现：已落实。`store.go` `migrate()` 创建 `rate_limits(bucket, key, window, count)` 表并按窗口开始秒主键分片；`api.go` `rateLimiter` 调用 `store.AllowRateLimit`（事务内 UPSERT + 计数，超限回滚本次增量），GC 每窗口删除 `window < now - 2*win` 的记录。桶按限流器拆分：`auth`（登录/注册，10 次/分钟/IP）、`progress`（存档写入，120 次/分钟/用户，key `u:<id>`）、`delete`（注销再认证，5 次/分钟/用户，key `u:<id>`）。SQLite 不可用时 fail-open 并记日志，避免 DB 故障拖垮登录；`clientIP()` + `TRUSTED_PROXIES` 语义不变（C14）。
+当前实现：已落实（滑动日志窗口）。`store.go` `migrate()` 创建 `rate_hits(bucket, key, ts)` 表（Unix 毫秒时间戳为主键之一，避免同毫秒重复计数）；`api.go` `rateLimiter` 调用 `store.AllowRateLimit`（事务内先删 `ts <= now-win` 的旧命中，再统计窗口内次数，未超限才插入本次命中；超限回滚整笔事务，不产生拒绝写放大）。GC 每窗口删除 `ts < now-win` 的记录。桶按限流器拆分：`auth`（登录/注册，10 次/分钟/IP）、`progress`（存档写入，120 次/分钟/用户，key `u:<id>`）、`delete`（注销再认证，5 次/分钟/用户，key `u:<id>`）。SQLite 不可用时 fail-open 并记日志，避免 DB 故障拖垮登录；`clientIP()` + `TRUSTED_PROXIES` 语义不变（C14）。滑动日志相对固定窗口消除了窗口边界最多 2× 突发的问题，代价是被拒请求的旧记录清理也在事务内回滚、由后台 GC 兜底回收。
 
 | 方案 | 优点 | 缺点 | 适用场景 | 推荐 |
 |---|---|---|---|---|
 | **SQLite 表**（`rate_limits`，已实施） | 复用现有 SQLite 连接（WAL、SetMaxOpenConns(1)），无新依赖，重启不丢失 | 单写锁可能成为热点；需 TTL 清理协程 | 单实例/小规模 | **已实施（推荐）** |
 | **文件**（JSON/CSV 追加写） | 零依赖，可读 | 并发写需 flock；无事务；大文件性能差；清理复杂 | 单实例、低并发 | 不推荐 |
 | **Redis** | 分布式、原子 incr/expire、天然 TTL | 新增运行时依赖（C12 违反），需运维 Redis；单实例场景过度设计 | 多实例/集群 | 仅多实例时考虑 |
+
+### 多实例部署决策（保留单主 SQLite）
+
+当前服务为单实例小服务：`SetMaxOpenConns(1)` + WAL + `busy_timeout(5000)` 以单写者消除 `SQLITE_BUSY` 竞争，限流与会话/进度均共用同一 SQLite 文件。**不在本计划内迁移到 PostgreSQL/MySQL**：引入外部数据库会违反 C12（无新增运行时依赖），并把单文件备份/零运维部署变成需要独立数据库进程与运维的架构，收益在当前规模下不成立。
+
+若未来确需横向扩展多实例，迁移路径为：将 `store.Store` 接口背后的 SQLite 换成客户端-服务器数据库（PostgreSQL/MySQL），把 `AllowRateLimit` 的滑动日志事务与 `PutProgress` 的 `version` 条件写映射到服务端原子语句，并把限流 GC 交给数据库 TTL/定时清理；在迁移完成前，必须保持单主节点 + 只读副本或单实例部署，不可多个写实例共享同一 SQLite 文件（跨主机 NFS 上的 SQLite 锁语义不可靠）。
 
 ---
 

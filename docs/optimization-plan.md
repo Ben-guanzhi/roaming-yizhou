@@ -177,9 +177,9 @@
 
 ### 阶段 6：限流持久化（WP4-1，2026-12-24）✅ 已完成
 
-问题：`rateLimiter` 为进程内 map，重启清零；部署指南 WP4 要求 SQLite `rate_limits` 持久化（重启不丢），且 C12 无新增依赖。
-1. `store.go`：`migrate()` 增 `rate_limits(bucket, key, window, count)`（窗口起始 Unix 秒，主键 `(bucket,key,window)`）+ 窗口索引；新增 `AllowRateLimit`（事务内 UPSERT + 计数，超限回滚本次增量）与 `DeleteRateLimitsBefore`（GC）。`SetMaxOpenConns(1)` 保证单写者串行化。
-2. `api.go`：`rateLimiter` 改为持久化固定窗口（bucket `auth` 10/分钟/IP、`progress` 120/分钟/用户、`delete` 5/分钟/用户），GC 每窗口删 2 窗口前记录；后端错误 fail-open 并记日志（限流为滥用防护，非认证）。固定窗口边界最多 2× 突发，可接受（替代原文档所称的滑动计数）。
+问题：`rateLimiter` 为进程内 map，重启清零；部署指南 WP4 要求 SQLite 持久化限流（重启不丢），且 C12 无新增依赖。
+1. `store.go`：`migrate()` 初版增 `rate_limits` 固定窗口表；后续改为滑动日志窗口 `rate_hits(bucket, key, ts)`（Unix 毫秒主键，事务内清理旧命中 + 计数 + 插入本次，超限回滚），`AllowRateLimit` 与 `DeleteRateLimitsBefore`（GC）语义不变。`SetMaxOpenConns(1)` 保证单写者串行化。
+2. `api.go`：`rateLimiter` 改为 SQLite 持久化滑动日志窗口（bucket `auth` 10/分钟/IP、`progress` 120/分钟/用户、`delete` 5/分钟/用户），GC 每窗口删窗口前记录；后端错误 fail-open 并记日志（限流为滥用防护，非认证）。滑动日志消除了固定窗口边界 2× 突发（后续阶段落地，见 `docs/deployment.md` §1）。
 3. 测试：`TestRateLimiterPersistsAcrossRestart`（重启计数保留、bucket/key 隔离）、`TestRateLimiterWindowResets`（2 秒窗口边界重置）、`TestRateLimitPersistsAcrossRestartAPI`（桶满后 429 → 重启仍 429）。注册含 scrypt、耗时且可能跨 1 秒窗口，避免用真实注册填桶，改为直接 `allow` 桶满再走接口。
 4. 文档：`docs/deployment.md` 阶段 1 改为「已落实」+ 桶/GC/fail-open 说明；`server/README.md` 安全清单同步。
 5. 质量缩放补齐：`src/scenes/market.ts` `buildLanterns` 由 `registerInstanced` 改为 `registerQualityDensity`，低画质下市集灯笼 14→7，与四场景一致（quality 真降载补齐市集缺口）。

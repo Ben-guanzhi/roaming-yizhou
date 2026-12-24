@@ -112,6 +112,33 @@ export class Player {
     this.worldBounds = b;
   }
 
+  /** 注册与 WorldBounds 等价的四面硬碰撞体，并同步软钳制边界。
+   * 让出生点校验、可达性测试与运行时消费同一套边界约束；软钳制仍保留兜底。 */
+  setWorldBoundaryColliders(b: WorldBounds): void {
+    this.clearColliders();
+    this.clearWorldBounds();
+    const thickness = 2;
+    const spanX = b.maxX - b.minX;
+    const spanZ = b.maxZ - b.minZ;
+    const cx = (b.minX + b.maxX) / 2;
+    const cz = (b.minZ + b.maxZ) / 2;
+    // 墙从边界外推：内边位于边界 - PLAYER_RADIUS 处（与 resolveCollision 的扩展
+    // AABB 对齐），越过边界的帧先撞墙；墙宽取「边界跨度 + 2*thickness」覆盖四角，
+    // 避免角缝漏出。帧步长受 WALK_SPEED*dt 限制，无法一次跨过 2*thickness 厚墙。
+    const wallT = thickness * 2;
+    const wallSpanX = spanX + 2 * wallT;
+    const wallSpanZ = spanZ + 2 * wallT;
+    for (const c of [
+      { cx, cz: b.minZ - wallT, hx: wallSpanX / 2, hz: wallT },
+      { cx, cz: b.maxZ + wallT, hx: wallSpanX / 2, hz: wallT },
+      { cx: b.minX - wallT, cz, hx: wallT, hz: wallSpanZ / 2 },
+      { cx: b.maxX + wallT, cz, hx: wallT, hz: wallSpanZ / 2 },
+    ]) {
+      this.addCollider(c);
+    }
+    this.setWorldBounds(b);
+  }
+
   /** 清除世界边界（切场景时由 SceneBase.init 调用 clearColliders 时同步清除）。 */
   clearWorldBounds(): void {
     this.worldBounds = null;

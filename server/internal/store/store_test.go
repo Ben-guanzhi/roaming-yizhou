@@ -154,6 +154,35 @@ func TestCreateSessionCleansExpired(t *testing.T) {
 	}
 }
 
+// 回归：滑动窗口在边界不产生 2× 突发——相邻两个固定窗口各打满一次时，
+// 第二个窗口的后续请求仍应被拒（固定窗口会在边界放行 2×limit）。
+func TestRateLimiterSlidingWindow(t *testing.T) {
+	st := openTestStore(t)
+	win := 1200 * time.Millisecond
+	limit := 3
+	for i := range limit {
+		ok, err := st.AllowRateLimit("sliding", "1.2.3.4", limit, win)
+		if err != nil || !ok {
+			t.Fatalf("前 %d 次应放行（第 %d 次）: ok=%v err=%v", limit, i+1, ok, err)
+		}
+	}
+	// 跨过 1 秒固定窗口边界，但仍在滑动窗口内
+	time.Sleep(1100 * time.Millisecond)
+	ok, err := st.AllowRateLimit("sliding", "1.2.3.4", limit, win)
+	if err != nil {
+		t.Fatalf("AllowRateLimit: %v", err)
+	}
+	if ok {
+		t.Fatal("仍在滑动窗口内的请求不应因固定窗口边界而放行")
+	}
+	// 窗口真正过期后应恢复放行
+	time.Sleep(300 * time.Millisecond)
+	ok, err = st.AllowRateLimit("sliding", "1.2.3.4", limit, win)
+	if err != nil || !ok {
+		t.Fatalf("窗口过期后应放行: ok=%v err=%v", ok, err)
+	}
+}
+
 func TestDeleteUserCascades(t *testing.T) {
 	st := openTestStore(t)
 	u, _ := st.CreateUser("注销君", "h")

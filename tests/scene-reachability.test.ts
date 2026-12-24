@@ -38,6 +38,20 @@ function makeCtx(scene: SceneModule, spawn: { x: number; z: number }, colliders:
       clearColliders: () => { colliders.length = 0; },
       clearWorldBounds: () => {},
       setWorldBounds: () => {},
+      setWorldBoundaryColliders: (b: { minX: number; maxX: number; minZ: number; maxZ: number }) => {
+        // 与 Player.setWorldBoundaryColliders 同款四面硬碰撞体（厚 2，与边界重叠 PLAYER_RADIUS）
+        const wallT = 4;
+        const spanX = b.maxX - b.minX + 2 * wallT;
+        const spanZ = b.maxZ - b.minZ + 2 * wallT;
+        const cx = (b.minX + b.maxX) / 2;
+        const cz = (b.minZ + b.maxZ) / 2;
+        colliders.push(
+          { cx, cz: b.minZ - wallT, hx: spanX / 2, hz: wallT },
+          { cx, cz: b.maxZ + wallT, hx: spanX / 2, hz: wallT },
+          { cx: b.minX - wallT, cz, hx: wallT, hz: spanZ / 2 },
+          { cx: b.maxX + wallT, cz, hx: wallT, hz: spanZ / 2 },
+        );
+      },
       addCollider: (c: Collider) => { colliders.push(c); },
       leaveRaft: () => {},
       boardRaft: () => {},
@@ -111,6 +125,8 @@ describe('场景可达性：出生点可达且所有交互点可触发', () => {
       const colliders: Collider[] = [];
       scene.create(makeCtx(scene, spawn, colliders) as never);
       expect(colliders.length, `${name} 未向玩家注册任何碰撞体`).toBeGreaterThan(0);
+      // 硬边界碰撞体：四面各一道（防止走出地面悬空，出生点/可达性校验与运行时同源）
+      expect(colliders.length, `${name} 缺少四面硬边界碰撞体`).toBeGreaterThanOrEqual(4);
     });
 
     it(`${name}：出生点不在碰撞体内`, () => {
@@ -121,7 +137,7 @@ describe('场景可达性：出生点可达且所有交互点可触发', () => {
       expect(blocked(spawn.x, spawn.z, colliders)).toBe(false);
     });
 
-    it(`${name}：每个交互点在其交互半径内有可达站位`, () => {
+    it(`${name}：交互点站位在硬边界内可达`, () => {
       const scene = make();
       const spawn = { x: 0, z: 0 };
       const colliders: Collider[] = [];

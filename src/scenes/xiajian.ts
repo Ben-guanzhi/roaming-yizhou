@@ -210,7 +210,7 @@ export class XiajianScene extends SceneBase {
     this.registerInteractions();
     // 出生点在码头岸边（不能在 (3,-42)：那落在第 0 段水域碰撞盒内，轴分离解算会把玩家锁死）
     ctx.player.teleport(SPAWN[0], SPAWN[1]);
-    ctx.player.setWorldBounds({ minX: -105, maxX: 105, minZ: -105, maxZ: 105 });
+    ctx.player.setWorldBoundaryColliders({ minX: -105, maxX: 105, minZ: -105, maxZ: 105 });
   }
 
   update(dt: number): void {

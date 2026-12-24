@@ -81,7 +81,7 @@ export class LongjiScene extends SceneBase {
     this.buildDistantViews();
     this.registerInteractions();
     ctx.player.teleport(SPAWN.x, SPAWN.z);
-    ctx.player.setWorldBounds({ minX: -60, maxX: 60, minZ: -60, maxZ: 60 });
+    ctx.player.setWorldBoundaryColliders({ minX: -60, maxX: 60, minZ: -60, maxZ: 60 });
   }
 
   update(_dt: number): void {

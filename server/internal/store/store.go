@@ -83,6 +83,14 @@ CREATE TABLE IF NOT EXISTS rate_limits (
 	PRIMARY KEY (bucket, key, window)
 );
 CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON rate_limits(window);
+-- 滑动日志窗口：每次请求记录一次 Unix 毫秒时间戳（PRIMARY KEY 保证同毫秒仅一条）。
+CREATE TABLE IF NOT EXISTS rate_hits (
+	bucket TEXT NOT NULL,
+	key    TEXT NOT NULL,
+	ts     INTEGER NOT NULL,
+	PRIMARY KEY (bucket, key, ts)
+);
+CREATE INDEX IF NOT EXISTS idx_rate_hits_ts ON rate_hits(ts);
 `)
 	if err != nil {
 		return err
@@ -200,20 +208,16 @@ func hashToken(plain string) string {
 
 // ---- 限流持久化 ----
 
-// AllowRateLimit 以固定窗口计数并判断是否放行（跨进程/重启保留）。
-// bucket 区分限流器（auth/progress/delete），key 为 IP 或用户 ID，
-// window 为窗口开始的 Unix 秒。事务内 UPSERT + 计数；超限时回滚本次增量。
+// AllowRateLimit 是滑动日志窗口限流（跨进程/重启保留，边界无 2× 突发）。
+// 事务内先清理旧的命中记录，再统计窗口内既有次数；若未超限则插入本次命中。
+// 超限时回滚整笔事务（既不写入本次拒绝，也不提交顺带清理，避免被拒请求写放大）。
 func (s *Store) AllowRateLimit(bucket, key string, limit int, window time.Duration) (bool, error) {
 	if limit <= 0 || window <= 0 {
 		// 配置异常：放行，避免错误配置把服务拖坏（调用方通常不会传此值）。
 		return true, nil
 	}
-	now := time.Now().UTC()
-	winSec := int64(window / time.Second)
-	if winSec < 1 {
-		winSec = 1
-	}
-	windowStart := now.Unix() - (now.Unix() % winSec)
+	now := time.Now().UTC().UnixMilli()
+	cutoff := now - window.Milliseconds()
 
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -221,19 +225,19 @@ func (s *Store) AllowRateLimit(bucket, key string, limit int, window time.Durati
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.Exec(`
-INSERT INTO rate_limits(bucket, key, window, count) VALUES(?,?,?,1)
-ON CONFLICT(bucket, key, window) DO UPDATE SET count = count + 1`,
-		bucket, key, windowStart); err != nil {
+	if _, err := tx.Exec(`DELETE FROM rate_hits WHERE bucket = ? AND key = ? AND ts <= ?`, bucket, key, cutoff); err != nil {
 		return false, err
 	}
 	var count int
-	if err := tx.QueryRow(`SELECT count FROM rate_limits WHERE bucket = ? AND key = ? AND window = ?`,
-		bucket, key, windowStart).Scan(&count); err != nil {
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM rate_hits WHERE bucket = ? AND key = ? AND ts > ?`,
+		bucket, key, cutoff).Scan(&count); err != nil {
 		return false, err
 	}
-	if count > limit {
+	if count >= limit {
 		return false, nil // 延迟 Rollback 丢弃本次计数
+	}
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO rate_hits(bucket, key, ts) VALUES(?,?,?)`, bucket, key, now); err != nil {
+		return false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err
@@ -241,9 +245,9 @@ ON CONFLICT(bucket, key, window) DO UPDATE SET count = count + 1`,
 	return true, nil
 }
 
-// DeleteRateLimitsBefore 删除窗口开始早于 ts 的计数（GC 用）。
+// DeleteRateLimitsBefore 删除早于 ts（Unix 毫秒）的命中记录（GC 用）。
 func (s *Store) DeleteRateLimitsBefore(ts int64) (int64, error) {
-	res, err := s.db.Exec(`DELETE FROM rate_limits WHERE window < ?`, ts)
+	res, err := s.db.Exec(`DELETE FROM rate_hits WHERE ts < ?`, ts)
 	if err != nil {
 		return 0, err
 	}

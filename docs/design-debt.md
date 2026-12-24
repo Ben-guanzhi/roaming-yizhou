@@ -27,10 +27,10 @@
 
 ---
 
-## 2. 世界边界：软钳制（已实施）
+## 2. 世界边界：软钳制 + 四面硬碰撞体（已实施）
 
 ### 现状
-- 无世界边界，玩家可走出地面悬空，靠雾遮蔽（R5）。
+- 五个场景通过 `player.setWorldBoundaryColliders(bounds)` 注册与 `WorldBounds` 同源的四面硬碰撞体（厚 4，从边界向外延伸），并保留 `clampToWorldBounds` 软钳制兜底；玩家无法走出地面悬空，出生点与可达性测试消费同一套边界约束。
 
 ### 方案对比
 
@@ -40,10 +40,10 @@
 | **B 视觉遮蔽强化**（增雾密度） | 低：调 fogNear/fogFar | 低：治标不治本 | 不推荐 |
 
 ### 实施
-- `player.ts`：`WorldBounds` 接口 + `clampToWorldBounds(x, z, bounds)` 纯函数（可单测）+ `setWorldBounds/clearWorldBounds` 方法。
-- `Player.update()` 和 `updateOnRaft()` 中 resolveCollision 后应用 clamp。
+- `player.ts`：`WorldBounds` 接口 + `clampToWorldBounds(x, z, bounds)` 纯函数（可单测）+ `setWorldBounds/clearWorldBounds` 方法；后续新增 `setWorldBoundaryColliders(bounds)` 注册四面硬墙（厚 4，从边界外推，墙宽覆盖四角）。
+- `Player.update()` 和 `updateOnRaft()` 中 resolveCollision 后应用 clamp 兜底。
 - `SceneBase.init()` 同步清除 worldBounds（与 clearColliders 一致）。
-- 各场景 `create()` 中设置边界（地面半尺寸 - 5 单位边距）：
+- 各场景 `create()` 中调用 `setWorldBoundaryColliders`（地面半尺寸 - 5 单位边距）：
 
 | 场景 | 地面尺寸 | bounds |
 |---|---|---|
@@ -54,8 +54,8 @@
 | longji | 130×130 | ±60 |
 
 ### 验证
-- `resolveCollision` 已有单测；`clampToWorldBounds` 为纯函数，可单测。
-- scene-reachability 测试全过（出生点在 bounds 内，交互点可达）。
+- `resolveCollision` 已有单测；`clampToWorldBounds` 为纯函数，可单测；`tests/player-bounds.test.ts` 另测四面硬墙按要求阻挡向外移动、不阻挡向内移动，停止位置与软钳制边界一致。
+- scene-reachability 测试全过（出生点在 bounds 内，交互点在硬边界约束下可达；每场景断言碰撞体数 ≥ 4）。
 
 ---
 
@@ -91,5 +91,5 @@
 | 设计债 | 结论 | 是否实施 |
 |---|---|---|
 | 竹筏划桨加/减速 | 不值得做（自动漂流是设计选择） | 否（写明理由） |
-| 世界边界软钳制 | 值得做（成本低，收益中） | **是**（clampToWorldBounds + setWorldBounds） |
+| 世界边界软钳制 + 硬碰撞体 | 值得做（成本低，收益中） | **是**（clampToWorldBounds + setWorldBoundaryColliders） |
 | 实时阴影 | 不值得做（现有方案是设计选择） | 否（写明理由） |

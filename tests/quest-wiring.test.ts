@@ -55,6 +55,7 @@ function buildScene(make: () => SceneModule): Harness {
       clearColliders: () => { colliders.length = 0; },
       clearWorldBounds: () => {},
       setWorldBounds: () => {},
+      setWorldBoundaryColliders: () => {},
       addCollider: (c: Collider) => { colliders.push(c); },
       leaveRaft: () => {},
       boardRaft: () => {},
