@@ -63,7 +63,7 @@
 
 ### P3 — 清理（低危 / 观感 / 文档）
 
-- huaiyuan 灯笼 InstancedMesh count=12 只填 8 个（:208-215）；蒸笼装饰悬浮（:275-277）；石阶超出碰撞体（:60-61,258）
+- huaiyuan 灯笼 InstancedMesh count=12 只填 8 个（:208-215）；蒸笼装饰悬浮、石阶超出碰撞体（后两项观感微调已修，见文末）
 - sipailou 牌楼注释称门洞宽 4、实际开口 16，匾额悬空无承接——需产品口径确认（:141-177）；两条路面同高 Z-fighting（:129-135）
 - 水面纹理 offset.y 无限递减，长时游玩浮点精度下降（`assets.ts:103-106`，取模回绕即可）
 - AudioFX 与 AmbientMusic 各建一个 AudioContext，可共享（`audio.ts:28,129`）
@@ -149,7 +149,7 @@
 - 死代码清理：`camera3` 重复 getter、`transitionMs` 无实现字段、`C.sky` 未用（`collidersOf`/`splitEnv` 此前已不存在）✅
 - AudioContext 共享：`AudioFX` 与 `AmbientMusic` 复用同一 `sharedAudioCtx()`（消灭双上下文开销）✅
 - 牌楼门洞注释修正（墙段 sz=9 → 门洞宽 7 非 4）+ 匾额悬挑托架（消灭悬空）✅
-- 石阶/蒸笼悬浮为观感项，未动（非缺陷）；世界边界碰撞按原计划「靠雾遮蔽，可接受」不加
+- 石阶/蒸笼悬浮观感项已微调：石阶改由 `shopGeoParts` 返回独立碰撞盒与可见几何同源登记；蒸汽圆柱底面贴合蒸笼顶（`y=1.875`）；世界边界改为四面硬碰撞体 + 软钳制兜底
 
 **测试补强**：
 - 场景 dispose 资源归零：4 项回归（阶段 3 已落地）✅

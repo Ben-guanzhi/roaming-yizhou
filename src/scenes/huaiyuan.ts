@@ -46,8 +46,12 @@ const SHOP_HX = 4.3;       // 商铺碰撞体半宽（x）
 const SHOP_HZ = 4.8;       // 商铺碰撞体半深（z）
 const SHOP_FRONT_X = 4.8;  // 商铺打卡站位 x（门面/柱廊侧，玩家可达最大 ±4.75）
 
-/** 商铺体块 + 坡屋顶 + 骑楼雨棚，一次合并。 */
-function shopGeoParts(w: number, d: number, brick: number): { body: BoxPart[]; roof: BoxPart[] } {
+/** 商铺体块 + 坡屋顶 + 骑楼雨棚，一次合并；同时给出石阶的局部碰撞盒以便与可见几何同源。 */
+function shopGeoParts(w: number, d: number, brick: number): {
+  body: BoxPart[];
+  roof: BoxPart[];
+  stepCollider: { zOffset: number; hx: number; hz: number };
+} {
   const body: BoxPart[] = [
     { x: 0, y: 2.2, z: 0, sx: w, sy: 4.4, sz: d, color: brick },
     { x: 0, y: 4.45, z: 0, sx: w + 0.3, sy: 0.5, sz: d + 0.3, color: C.whiteWall }, // 檐口白线
@@ -64,7 +68,9 @@ function shopGeoParts(w: number, d: number, brick: number): { body: BoxPart[]; r
     { x: 0, y: 5.5, z: 0, sx: w + 1.2, sy: 0.4, sz: d + 1.2, color: C.roof },
     { x: 0, y: 5.9, z: 0, sx: w + 0.4, sy: 0.3, sz: d + 0.4, color: C.roof2 },
   ];
-  return { body, roof };
+  // 两级石阶并集：z ∈ [-(d/2+1.85), -(d/2+0.15)]，x 半宽 (w-0.4)/2
+  const stepCollider = { zOffset: -(d / 2 + 1.0), hx: (w - 0.4) / 2, hz: 0.85 };
+  return { body, roof, stepCollider };
 }
 
 /** 人形 NPC 共用 core/humanoid（带手臂/鞋/五官）。 */
@@ -199,7 +205,7 @@ export class HuaiyuanScene extends SceneBase {
   }
 
   private buildShop(cx: number, cz: number, brick: number): void {
-    const { body, roof } = shopGeoParts(7.5, 9, brick);
+    const { body, roof, stepCollider } = shopGeoParts(7.5, 9, brick);
     const bodyGeo = buildMergedBoxGeometry(body);
     const roofGeo = buildMergedBoxGeometry(roof);
     this.registerGeo(bodyGeo);
@@ -225,8 +231,10 @@ export class HuaiyuanScene extends SceneBase {
     g.position.set(cx, 0, cz);
     g.rotation.y = cx > 0 ? Math.PI : 0;
     this.scene.add(g);
-    // 商铺本体阻挡（柱廊条带留空）
+    // 商铺本体阻挡（柱廊条带留空）+ 门口石阶（与可见石阶同源，不再偏大）
     this.colliders.push({ cx, cz, hx: SHOP_HX, hz: SHOP_HZ });
+    const stepZ = stepCollider.zOffset * (cx > 0 ? -1 : 1);
+    this.colliders.push({ cx, cz: cz + stepZ, hx: stepCollider.hx, hz: stepCollider.hz });
   }
 
   /** 支巷后的院落：小吃摊（收集目标）藏在支巷深处。 */
@@ -245,9 +253,9 @@ export class HuaiyuanScene extends SceneBase {
       const mesh = new THREE.Mesh(geo, stallMat);
       mesh.position.set(s.x, 0, s.z);
       this.scene.add(mesh);
-      // 蒸笼冒热气的小圆柱装饰
+      // 蒸笼冒热气的小圆柱装饰：底面贴合蒸笼顶（y=1.35+0.55/2=1.625）
       const steam = cylMesh(0.18, 0.5, 0xe8e4da);
-      steam.position.set(s.x + 0.6, 2.0, s.z);
+      steam.position.set(s.x + 0.7, 1.625 + 0.25, s.z + 0.2);
       this.scene.add(steam);
     }
     // 围出院落的矮墙（阻挡走出支巷尽头）
