@@ -32,9 +32,9 @@ type Server struct {
 func New(cfg config.Config, st *store.Store) *Server {
 	s := &Server{
 		cfg: cfg, st: st, mux: http.NewServeMux(),
-		rl:  newRateLimiter(10, time.Minute),
-		prl: newRateLimiter(120, time.Minute),
-		drl: newRateLimiter(5, time.Minute),
+		rl:  newRateLimiter(st, "auth", 10, time.Minute),
+		prl: newRateLimiter(st, "progress", 120, time.Minute),
+		drl: newRateLimiter(st, "delete", 5, time.Minute),
 	}
 	s.routes()
 	return s
@@ -298,18 +298,19 @@ func writeDecodeError(w http.ResponseWriter, err error) {
 	writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式错误", "code": "bad_request"})
 }
 
-// rateLimiter：每 IP 固定窗口计数（进程内，重启清零；足以挡暴力注册/登录）。
+// rateLimiter：持久化固定窗口计数（SQLite rate_limits，重启不丢）。
+// bucket 区分限流器（auth/progress/delete），key 为 IP 或用户 ID。
 type rateLimiter struct {
-	mu     sync.Mutex
+	st     *store.Store
+	bucket string
 	max    int
 	win    time.Duration
-	hits   map[string][]time.Time
 	stopCh chan struct{}
 	once   sync.Once
 }
 
-func newRateLimiter(max int, win time.Duration) *rateLimiter {
-	rl := &rateLimiter{max: max, win: win, hits: map[string][]time.Time{}, stopCh: make(chan struct{})}
+func newRateLimiter(st *store.Store, bucket string, max int, win time.Duration) *rateLimiter {
+	rl := &rateLimiter{st: st, bucket: bucket, max: max, win: win, stopCh: make(chan struct{})}
 	go rl.gc()
 	return rl
 }
@@ -319,23 +320,14 @@ func (rl *rateLimiter) stop() {
 	rl.once.Do(func() { close(rl.stopCh) })
 }
 
-func (rl *rateLimiter) allow(ip string) bool {
-	now := time.Now()
-	rl.mu.Lock()
-	defer rl.mu.Unlock()
-	list := rl.hits[ip]
-	kept := list[:0]
-	for _, t := range list {
-		if now.Sub(t) < rl.win {
-			kept = append(kept, t)
-		}
+func (rl *rateLimiter) allow(key string) bool {
+	ok, err := rl.st.AllowRateLimit(rl.bucket, key, rl.max, rl.win)
+	if err != nil {
+		// 计数后端不可用：限流是滥用防护而非认证，fail-open 并记录，避免 DB 故障拖垮登录。
+		log.Printf("rate limiter backend error (%s/%s): %v", rl.bucket, key, err)
+		return true
 	}
-	if len(kept) >= rl.max {
-		rl.hits[ip] = kept
-		return false
-	}
-	rl.hits[ip] = append(kept, now)
-	return true
+	return ok
 }
 
 func (rl *rateLimiter) gc() {
@@ -353,7 +345,6 @@ func (rl *rateLimiter) gc() {
 					delete(rl.hits, ip)
 				}
 			}
-			rl.mu.Unlock()
 		}
 	}
 }

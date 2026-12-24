@@ -7,20 +7,13 @@
 
 ## 1. 限流持久化：三选一对比
 
-当前实现：进程内固定窗口（`server/internal/api/api.go` `rateLimiter`），重启清零。
+当前实现：已落实。`store.go` `migrate()` 创建 `rate_limits(bucket, key, window, count)` 表并按窗口开始秒主键分片；`api.go` `rateLimiter` 调用 `store.AllowRateLimit`（事务内 UPSERT + 计数，超限回滚本次增量），GC 每窗口删除 `window < now - 2*win` 的记录。桶按限流器拆分：`auth`（登录/注册，10 次/分钟/IP）、`progress`（存档写入，120 次/分钟/用户，key `u:<id>`）、`delete`（注销再认证，5 次/分钟/用户，key `u:<id>`）。SQLite 不可用时 fail-open 并记日志，避免 DB 故障拖垮登录；`clientIP()` + `TRUSTED_PROXIES` 语义不变（C14）。
 
 | 方案 | 优点 | 缺点 | 适用场景 | 推荐 |
 |---|---|---|---|---|
-| **SQLite 表**（`rate_limits` 表，按 IP+窗口计数） | 复用现有 SQLite 连接（WAL、SetMaxOpenConns(1)），无新依赖，重启不丢失 | 单写锁可能成为热点；需 TTL 清理协程 | 单实例/小规模 | **推荐（最小改动）** |
+| **SQLite 表**（`rate_limits`，已实施） | 复用现有 SQLite 连接（WAL、SetMaxOpenConns(1)），无新依赖，重启不丢失 | 单写锁可能成为热点；需 TTL 清理协程 | 单实例/小规模 | **已实施（推荐）** |
 | **文件**（JSON/CSV 追加写） | 零依赖，可读 | 并发写需 flock；无事务；大文件性能差；清理复杂 | 单实例、低并发 | 不推荐 |
 | **Redis** | 分布式、原子 incr/expire、天然 TTL | 新增运行时依赖（C12 违反），需运维 Redis；单实例场景过度设计 | 多实例/集群 | 仅多实例时考虑 |
-
-**推荐方案（A：最小改动）**：在现有 SQLite 库新增 `rate_limits(ip TEXT, window TEXT, count INTEGER, PRIMARY KEY(ip, window))` 表；限流器 `allow()` 改为 UPSERT + 条件检查；GC 改为 `DELETE FROM rate_limits WHERE window < ?`。保持 `clientIP()` + `TRUSTED_PROXIES` 语义不变（C14）。
-
-**迁移步骤**：
-1. `store.go` 的 `migrate()` 追加 `CREATE TABLE IF NOT EXISTS rate_limits (...)`（ignore duplicate column 风格，幂等）。
-2. `api.go` 的 `rateLimiter` 改为调用 `store.IncrRateLimit(ip, window)`；保留进程内 fallback（SQLite 不可用时降级）。
-3. 回滚：删除表 + 恢复进程内 `rateLimiter`（git revert 单提交）。
 
 ---
 

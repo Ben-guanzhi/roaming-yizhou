@@ -174,6 +174,16 @@
 7. 服务端 `http.Server` 补 `ReadTimeout/WriteTimeout/IdleTimeout`（原仅 `ReadHeaderTimeout`）✅
 8. 文档：README 场景表/印记总数 6→7、文化审核清单、MANUAL_CHECKLIST 新增 WP3（龙胜梯田）专项 ✅
 
+### 阶段 6：限流持久化（WP4-1，2026-12-24）✅ 已完成
+
+问题：`rateLimiter` 为进程内 map，重启清零；部署指南 WP4 要求 SQLite `rate_limits` 持久化（重启不丢），且 C12 无新增依赖。
+1. `store.go`：`migrate()` 增 `rate_limits(bucket, key, window, count)`（窗口起始 Unix 秒，主键 `(bucket,key,window)`）+ 窗口索引；新增 `AllowRateLimit`（事务内 UPSERT + 计数，超限回滚本次增量）与 `DeleteRateLimitsBefore`（GC）。`SetMaxOpenConns(1)` 保证单写者串行化。
+2. `api.go`：`rateLimiter` 改为持久化固定窗口（bucket `auth` 10/分钟/IP、`progress` 120/分钟/用户、`delete` 5/分钟/用户），GC 每窗口删 2 窗口前记录；后端错误 fail-open 并记日志（限流为滥用防护，非认证）。固定窗口边界最多 2× 突发，可接受（替代原文档所称的滑动计数）。
+3. 测试：`TestRateLimiterPersistsAcrossRestart`（重启计数保留、bucket/key 隔离）、`TestRateLimiterWindowResets`（2 秒窗口边界重置）、`TestRateLimitPersistsAcrossRestartAPI`（桶满后 429 → 重启仍 429）。注册含 scrypt、耗时且可能跨 1 秒窗口，避免用真实注册填桶，改为直接 `allow` 桶满再走接口。
+4. 文档：`docs/deployment.md` 阶段 1 改为「已落实」+ 桶/GC/fail-open 说明；`server/README.md` 安全清单同步。
+
+**验收（已实测）**：`cd server && go vet ./...` + `go test ./...` 全绿（api 8.9s，含新 3 项）；`gofmt -l .` 无输出。
+
 **验收（已实测）**：`tsc --noEmit` 零错误；前端 19 文件 / 146 用例全绿；服务端 `go vet` + `go build` + `go test ./...` 全绿；`vite build` 通过；浏览器实测 longji：阿姐对话推进 `questSteps['longji-tour']=1` 并落盘、舞台对答三选项、观景台打卡写入 `checkin-terrace`、任务面板打开时按 A 零位移；`[perf] longji · drawCalls=26`，场景往返后 drawCalls/triangles 不增长。
 
 ---

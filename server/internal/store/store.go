@@ -71,6 +71,14 @@ CREATE TABLE IF NOT EXISTS progress (
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_exp ON sessions(expires_at);
+CREATE TABLE IF NOT EXISTS rate_limits (
+	bucket TEXT NOT NULL,
+	key    TEXT NOT NULL,
+	window INTEGER NOT NULL,
+	count  INTEGER NOT NULL,
+	PRIMARY KEY (bucket, key, window)
+);
+CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON rate_limits(window);
 `)
 	if err != nil {
 		return err
@@ -185,8 +193,59 @@ func hashToken(plain string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ---- 进度 ----
+// ---- 限流持久化 ----
 
+// AllowRateLimit 以固定窗口计数并判断是否放行（跨进程/重启保留）。
+// bucket 区分限流器（auth/progress/delete），key 为 IP 或用户 ID，
+// window 为窗口开始的 Unix 秒。事务内 UPSERT + 计数；超限时回滚本次增量。
+func (s *Store) AllowRateLimit(bucket, key string, limit int, window time.Duration) (bool, error) {
+	if limit <= 0 || window <= 0 {
+		// 配置异常：放行，避免错误配置把服务拖坏（调用方通常不会传此值）。
+		return true, nil
+	}
+	now := time.Now().UTC()
+	winSec := int64(window / time.Second)
+	if winSec < 1 {
+		winSec = 1
+	}
+	windowStart := now.Unix() - (now.Unix() % winSec)
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`
+INSERT INTO rate_limits(bucket, key, window, count) VALUES(?,?,?,1)
+ON CONFLICT(bucket, key, window) DO UPDATE SET count = count + 1`,
+		bucket, key, windowStart); err != nil {
+		return false, err
+	}
+	var count int
+	if err := tx.QueryRow(`SELECT count FROM rate_limits WHERE bucket = ? AND key = ? AND window = ?`,
+		bucket, key, windowStart).Scan(&count); err != nil {
+		return false, err
+	}
+	if count > limit {
+		return false, nil // 延迟 Rollback 丢弃本次计数
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// DeleteRateLimitsBefore 删除窗口开始早于 ts 的计数（GC 用）。
+func (s *Store) DeleteRateLimitsBefore(ts int64) (int64, error) {
+	res, err := s.db.Exec(`DELETE FROM rate_limits WHERE window < ?`, ts)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// ---- 进度 ----
 // ProgressVersion：进度版本号。冲突检测用整数比较（RFC3339 秒级字符串同秒必碰撞，
 // 不能做基线比较），version 单调递增，客户端原样回传上次同步到的版本。
 type ProgressVersion int64

@@ -300,10 +300,21 @@ func TestClientIPSelection(t *testing.T) {
 	}
 }
 
+func newRateLimitTestStore(t *testing.T) *store.Store {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "rl.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
 func TestRateLimiter(t *testing.T) {
-	rl := newRateLimiter(3, time.Minute)
+	st := newRateLimitTestStore(t)
+	rl := newRateLimiter(st, "test", 3, time.Minute)
 	defer rl.stop()
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if !rl.allow("1.2.3.4") {
 			t.Fatalf("前 3 次应放行（第 %d 次被拒）", i+1)
 		}
@@ -313,6 +324,87 @@ func TestRateLimiter(t *testing.T) {
 	}
 	if !rl.allow("5.6.7.8") {
 		t.Fatal("不同 IP 不受影响")
+	}
+}
+
+// 回归：重启（新的 limiter 实例，共享同一 store）后计数保留，不能因重启清零。
+func TestRateLimiterPersistsAcrossRestart(t *testing.T) {
+	st := newRateLimitTestStore(t)
+	rl := newRateLimiter(st, "persist", 3, time.Minute)
+	defer rl.stop()
+	for i := range 3 {
+		if !rl.allow("1.2.3.4") {
+			t.Fatalf("前 3 次应放行（第 %d 次）", i+1)
+		}
+	}
+	rl2 := newRateLimiter(st, "persist", 3, time.Minute)
+	defer rl2.stop()
+	if rl2.allow("1.2.3.4") {
+		t.Fatal("重启后计数应保留：第 4 次应被限流")
+	}
+	if !rl2.allow("5.6.7.8") {
+		t.Fatal("不同 key 不受影响")
+	}
+	// bucket 隔离：其它限流器不共享计数
+	rl3 := newRateLimiter(st, "other", 3, time.Minute)
+	defer rl3.stop()
+	if !rl3.allow("1.2.3.4") {
+		t.Fatal("不同 bucket 不应共享计数")
+	}
+}
+
+// 固定窗口在窗口边界后重置（用短窗口避免 sleep 1 分钟）。
+func TestRateLimiterWindowResets(t *testing.T) {
+	st := newRateLimitTestStore(t)
+	rl := newRateLimiter(st, "short", 3, 2*time.Second)
+	defer rl.stop()
+	for i := range 3 {
+		if !rl.allow("1.2.3.4") {
+			t.Fatalf("前 3 次应放行（第 %d 次）", i+1)
+		}
+	}
+	if rl.allow("1.2.3.4") {
+		t.Fatal("窗口内第 4 次应被限流")
+	}
+	time.Sleep(2100 * time.Millisecond)
+	if !rl.allow("1.2.3.4") {
+		t.Fatal("窗口过后应重置并放行")
+	}
+}
+
+// 回归：进程重启后 auth 限流计数保留（10 次/分钟/IP），第 11 次仍 429。
+// 直接令桶满（避免 scrypt 注册耗时导致窗口穿越），再走接口验证。
+func TestRateLimitPersistsAcrossRestartAPI(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "restart.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	cfg := config.Config{CORSOrigins: []string{"http://localhost:5173"}, TokenTTL: time.Hour, MinPasswordLen: 6}
+
+	s1 := New(cfg, st)
+	ts1 := httptest.NewServer(s1.Handler())
+	for i := range 10 {
+		if !s1.rl.allow("127.0.0.1") {
+			t.Fatalf("前 %d 次应放行", i+1)
+		}
+	}
+	res, _ := do(t, ts1, http.MethodPost, "/api/v1/auth/register", "",
+		map[string]string{"username": "userap", "password": "secret123"})
+	if res.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("桶满后注册应 429，得到 %d", res.StatusCode)
+	}
+	s1.Close()
+	ts1.Close()
+
+	// "重启"：新 Server 共享同一 SQLite，计数不应清零。
+	s2 := New(cfg, st)
+	ts2 := httptest.NewServer(s2.Handler())
+	t.Cleanup(func() { s2.Close(); ts2.Close() })
+	res, _ = do(t, ts2, http.MethodPost, "/api/v1/auth/register", "",
+		map[string]string{"username": "userbp", "password": "secret123"})
+	if res.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("重启后桶应仍满：%d", res.StatusCode)
 	}
 }
 
