@@ -40,6 +40,12 @@ const C = {
   npcB: 0x8a5a34,
 };
 
+// 商铺/柱廊耦合常数（P3 魔法数字集中：碰撞体与交互站位必须同口径）
+const ARCADE_COL_X = 4.3;   // 柱廊柱 x
+const SHOP_HX = 4.3;       // 商铺碰撞体半宽（x）
+const SHOP_HZ = 4.8;       // 商铺碰撞体半深（z）
+const SHOP_FRONT_X = 4.8;  // 商铺打卡站位 x（门面/柱廊侧，玩家可达最大 ±4.75）
+
 /** 商铺体块 + 坡屋顶 + 骑楼雨棚，一次合并。 */
 function shopGeoParts(w: number, d: number, brick: number): { body: BoxPart[]; roof: BoxPart[] } {
   const body: BoxPart[] = [
@@ -171,7 +177,7 @@ export class HuaiyuanScene extends SceneBase {
     const m = new THREE.Matrix4();
     let idx = 0;
     for (const z of zList) {
-      for (const x of [-4.3, 4.3]) {
+      for (const x of [-ARCADE_COL_X, ARCADE_COL_X]) {
         m.makeTranslation(x, 2.1, z);
         cols.setMatrixAt(idx++, m);
       }
@@ -220,7 +226,7 @@ export class HuaiyuanScene extends SceneBase {
     g.rotation.y = cx > 0 ? Math.PI : 0;
     this.scene.add(g);
     // 商铺本体阻挡（柱廊条带留空）
-    this.colliders.push({ cx, cz, hx: 4.3, hz: 4.8 });
+    this.colliders.push({ cx, cz, hx: SHOP_HX, hz: SHOP_HZ });
   }
 
   /** 支巷后的院落：小吃摊（收集目标）藏在支巷深处。 */
@@ -365,11 +371,11 @@ export class HuaiyuanScene extends SceneBase {
       // 5 家可交互商铺（打卡）——坐标必须在门面/柱廊侧（x=±4.8）：
       // 商铺碰撞体为 cx=±9.5, hx=4.3（x 占 5.2..13.8），玩家最多走到 ±4.75，
       // 若打卡点仍写在铺心 ±9.5，距离 5.0 > 交互半径 2.6，永远触发不了。
-      { id: 'shop-tcm', label: CHECKIN_LABELS['shop-tcm'], x: -4.8, z: -27, radius: 2.6, kind: 'checkin' },
-      { id: 'shop-bank', label: CHECKIN_LABELS['shop-bank'], x: 4.8, z: -5, radius: 2.6, kind: 'checkin' },
-      { id: 'shop-tea', label: CHECKIN_LABELS['shop-tea'], x: -4.8, z: 29, radius: 2.6, kind: 'checkin' },
-      { id: 'shop-cloth', label: CHECKIN_LABELS['shop-cloth'], x: 4.8, z: 21, radius: 2.6, kind: 'checkin' },
-      { id: 'shop-grain', label: CHECKIN_LABELS['shop-grain'], x: 4.8, z: -27, radius: 2.6, kind: 'checkin' },
+      { id: 'shop-tcm', label: CHECKIN_LABELS['shop-tcm'], x: -SHOP_FRONT_X, z: -27, radius: 2.6, kind: 'checkin' },
+      { id: 'shop-bank', label: CHECKIN_LABELS['shop-bank'], x: SHOP_FRONT_X, z: -5, radius: 2.6, kind: 'checkin' },
+      { id: 'shop-tea', label: CHECKIN_LABELS['shop-tea'], x: -SHOP_FRONT_X, z: 29, radius: 2.6, kind: 'checkin' },
+      { id: 'shop-cloth', label: CHECKIN_LABELS['shop-cloth'], x: SHOP_FRONT_X, z: 21, radius: 2.6, kind: 'checkin' },
+      { id: 'shop-grain', label: CHECKIN_LABELS['shop-grain'], x: SHOP_FRONT_X, z: -27, radius: 2.6, kind: 'checkin' },
       { id: 'stage', label: '彩调小舞台', x: 0, z: -40, radius: 3.0, kind: 'perform' },
       { id: 'wharf', label: `${CHECKIN_LABELS.wharf}打卡`, x: 0, z: 42.5, radius: 2.6, kind: 'checkin' },
     ];

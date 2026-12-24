@@ -187,6 +187,16 @@
 
 **验收（已实测）**：`tsc --noEmit` 零错误；前端 19 文件 / 146 用例全绿；服务端 `go vet` + `go build` + `go test ./...` 全绿；`vite build` 通过；浏览器实测 longji：阿姐对话推进 `questSteps['longji-tour']=1` 并落盘、舞台对答三选项、观景台打卡写入 `checkin-terrace`、任务面板打开时按 A 零位移；`[perf] longji · drawCalls=26`，场景往返后 drawCalls/triangles 不增长。
 
+### 阶段 7：剩余 P3 清理 + 测试最后缺口（2026-12-24）✅ 已完成
+
+1. P2-8 残留（行走摆臂用 wall-clock）：`src/player/player.ts` 摆臂/呼吸/筏面轻晃改由实例累积 `animT` 驱动（`update`/`updateOnRaft` 累加 `dt`）；模态/暂停期不调用 `update` → 相位冻结，恢复后连续，不再因 `performance.now()` 跳变。
+2. P3 魔法数字：`src/scenes/huaiyuan.ts` 商铺/柱廊耦合常数集中为 `ARCADE_COL_X`/`SHOP_HX`/`SHOP_HZ`/`SHOP_FRONT_X`；碰撞体（hx=4.3, hz=4.8）与打卡站位（x=±4.8）同源，杜绝改一处漏一处。
+3. 测试缺口：`TestPanicRecovery`（`mux` 注入 panic handler → Handler recover 兜底 500 JSON，不崩、不泄露堆栈）。
+4. 复核无需改动：sipailou 两条路面已 y 错开 0.004（-0.012/-0.008）防 Z-fighting；`PLAYER_RADIUS` 仅在测试注释中说明、无代码复制；Caddyfile 已有 HSTS/X-Content-Type-Options/X-Frame-Options/Referrer-Policy；`UserByToken` 只选 id/username/created_at；409 携带 `code`+`serverData`；`DELETE /account` 再认证已落地。
+5. `SetMaxOpenConns(1)` 保留：单实例小服务 + WAL + busy_timeout(5s)，单写者消除 SQLITE_BUSY 竞争；改多连接收益低且引入 busy 重试复杂度（决策写入风险表）。
+
+**验收（已实测）**：前端 `tsc --noEmit` 零错误 + 21 文件 / 165 用例全绿；`vite build` 通过；服务端 `gofmt -l .` 无输出 + `go vet ./...` + `go test ./...` 全绿（含新 `TestPanicRecovery`）。
+
 ---
 
 ## 4. 风险与决策点
@@ -199,6 +209,7 @@
 | 会话过期 | 查询时过滤 + 惰性清理 | 定期任务对单文件 SQLite 小服务属过度设计；查询过滤已堵住安全洞 |
 | 低画质档 | 让 `quality` 真正降载（减密度/跳动画）或删除参数 | 现状是"假开关"，用户切低画质无感知收益 |
 | go 1.27 | 先实测 tag 存在性再决定 | 若确存在（未来版本）则不动；不存在是部署阻断 |
+| 服务端 SQLite 连接数 | 保留 `SetMaxOpenConns(1)` | 单实例小服务；单写者消除 SQLITE_BUSY 竞争，WAL 读并发收益低 |
 
 ---
 

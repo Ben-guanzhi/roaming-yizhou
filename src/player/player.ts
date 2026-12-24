@@ -86,6 +86,8 @@ export class Player {
   private armL: THREE.Group | null = null;
   private armR: THREE.Group | null = null;
   private moving = false;
+  /** 累积动画时间：主循环在模态/暂停期不调用 update，dt 不累加，恢复后相位连续。 */
+  private animT = 0;
 
   constructor(look: PlayerLook) {
     this.look = look;
@@ -117,6 +119,7 @@ export class Player {
 
   /** 每帧驱动：外部计算 move 向量后调用。 */
   update(move: MoveInput, camYaw: number, dt: number): void {
+    this.animT += dt;
     if (move.moveX !== 0 || move.moveZ !== 0) {
       this.moving = true;
       // 相机朝向旋转移动向量
@@ -142,11 +145,11 @@ export class Player {
       this.moving = false;
     }
     // 行走摆臂 / 静止呼吸
-    const t = performance.now() / 1000;
+    const t = this.animT;
     const swing = this.moving ? Math.sin(t * 9) * 0.55 : Math.sin(t * 1.6) * 0.06;
     if (this.armL) this.armL.rotation.x = swing;
     if (this.armR) this.armR.rotation.x = -swing;
-    this.root.position.set(this.pos.x, Math.sin(performance.now() / 480) * 0.05, this.pos.z);
+    this.root.position.set(this.pos.x, Math.sin(this.animT / 480) * 0.05, this.pos.z);
     try {
       const w = window as unknown as { __playerPos?: { x: number; z: number } };
       w.__playerPos = { x: this.pos.x, z: this.pos.z };
@@ -182,6 +185,7 @@ export class Player {
     lateral: number, dt: number, arrived: boolean,
   ): boolean {
     if (!this.onRaft) return false;
+    this.animT += dt;
     // 靠岸后横向输入冻结（玩家停驻筏上，不再漂移到筏边）
     if (!arrived) {
       this.raftOffset += lateral * 2.4 * dt;
@@ -200,7 +204,7 @@ export class Player {
     // 站在筏面上，随浪轻晃
     this.root.position.set(
       this.pos.x,
-      0.42 + Math.sin(performance.now() / 360) * 0.08,
+      0.42 + Math.sin(this.animT / 360) * 0.08,
       this.pos.z,
     );
     return arrived;

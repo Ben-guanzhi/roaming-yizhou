@@ -408,6 +408,21 @@ func TestRateLimitPersistsAcrossRestartAPI(t *testing.T) {
 	}
 }
 
+// 回归：处理器 panic 由 Handler 恢复中间件兜底 500 JSON（进程不崩、不泄露堆栈）。
+func TestPanicRecovery(t *testing.T) {
+	s, ts := newTestServer(t)
+	s.mux.HandleFunc("GET /api/v1/_panic", func(http.ResponseWriter, *http.Request) {
+		panic("boom")
+	})
+	res, out := do(t, ts, http.MethodGet, "/api/v1/_panic", "", nil)
+	if res.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("panic 应返回 500，得到 %d", res.StatusCode)
+	}
+	if out["error"] != "服务器内部错误" {
+		t.Fatalf("panic 响应体 = %v", out)
+	}
+}
+
 // ---- 静态托管 / CORS / 路径穿越 / 过期令牌 ----
 
 // newStaticServer 组装带静态目录的服务（验证 HandleStatic 路径）。
