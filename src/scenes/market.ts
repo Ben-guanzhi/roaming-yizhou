@@ -186,7 +186,7 @@ export class MarketScene extends SceneBase {
       lanterns.setMatrixAt(i, m);
     }
     this.scene.add(lanterns);
-    this.registerInstanced(lanterns);
+    this.registerQualityDensity(lanterns);
   }
 
   private buildNPCs(): void {

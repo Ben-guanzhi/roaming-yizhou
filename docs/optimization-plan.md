@@ -181,6 +181,7 @@
 2. `api.go`：`rateLimiter` 改为持久化固定窗口（bucket `auth` 10/分钟/IP、`progress` 120/分钟/用户、`delete` 5/分钟/用户），GC 每窗口删 2 窗口前记录；后端错误 fail-open 并记日志（限流为滥用防护，非认证）。固定窗口边界最多 2× 突发，可接受（替代原文档所称的滑动计数）。
 3. 测试：`TestRateLimiterPersistsAcrossRestart`（重启计数保留、bucket/key 隔离）、`TestRateLimiterWindowResets`（2 秒窗口边界重置）、`TestRateLimitPersistsAcrossRestartAPI`（桶满后 429 → 重启仍 429）。注册含 scrypt、耗时且可能跨 1 秒窗口，避免用真实注册填桶，改为直接 `allow` 桶满再走接口。
 4. 文档：`docs/deployment.md` 阶段 1 改为「已落实」+ 桶/GC/fail-open 说明；`server/README.md` 安全清单同步。
+5. 质量缩放补齐：`src/scenes/market.ts` `buildLanterns` 由 `registerInstanced` 改为 `registerQualityDensity`，低画质下市集灯笼 14→7，与四场景一致（quality 真降载补齐市集缺口）。
 
 **验收（已实测）**：`cd server && go vet ./...` + `go test ./...` 全绿（api 8.9s，含新 3 项）；`gofmt -l .` 无输出。
 
