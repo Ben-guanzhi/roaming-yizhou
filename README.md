@@ -126,5 +126,5 @@ tests/          关键状态变更的单元测试
 
 - 怀远古镇 / 下枧河 / 歌圩集市按同一 `SceneModule` 接口实现（`src/scenes/`），交互策略复用 `interactions/`；民俗小游戏判定集中在 `interactions/folkgame.ts`（纯函数），UI 覆盖层为 `ui/folkgame.ts`。
 - 缩略图可替换为 `public/assets` 图片（菜单当前用 CSS 渐变占位）。
-- 新增交互类型：在 `InteractKind` 加枚举 + `registry.registerHandler` 注册策略，不改场景代码。
+- 新增交互类型：在 `InteractKind`（`src/core/types.ts`）加枚举，并在 `makeInteractStrategy`（`src/interactions/strategies.ts`）为该 kind 注入策略——handler 产出 `InteractResult`，由 `dispatchInteractResult` 统一执行模态/进度/存档，不改场景代码。
 - 文化文本审核：全部文化文本集中在 `src/data/`（场景文案、任务线文案、NPC/舞台/收集物对话、民俗小游戏参数），审核清单见 `docs/cultural-review.md`；替换只改字符串/参数，不动判定与引擎。
