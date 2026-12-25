@@ -14,6 +14,7 @@ import { MarketScene } from '../src/scenes/market';
 import { LongjiScene } from '../src/scenes/longji';
 import type { SceneModule } from '../src/core/sceneManager';
 import type { Collider } from '../src/core/types';
+import { PLAYER_RADIUS } from '../src/player/player';
 
 // 怀远/下枧河建水面纹理时用 document.createElement('canvas')：node 环境补一个最小 stub。
 beforeAll(() => {
@@ -26,7 +27,6 @@ beforeAll(() => {
   }
 });
 
-const PLAYER_RADIUS = 0.45;
 const STEP = 0.5;
 
 /** 造一个最小 SceneContext（只需要 create 里用到的那几样）。收集 addCollider 的碰撞体。 */

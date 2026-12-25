@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { pathPoint, RIVER_PATH, SPAWN, riverColliders, raftExitPoint, bambooScatter } from '../src/scenes/xiajian';
-import { resolveCollision } from '../src/player/player';
+import { resolveCollision, PLAYER_RADIUS } from '../src/player/player';
 
 describe('pathPoint（下枧河竹筏航线）', () => {
   it('起点与终点对应折线首尾', () => {
@@ -54,7 +54,7 @@ describe('pathPoint（下枧河竹筏航线）', () => {
 });
 
 describe('下枧河出生点安全（回归：出生在碰撞盒内会被锁死）', () => {
-  const R = 0.45; // PLAYER_RADIUS
+  const R = PLAYER_RADIUS;
   const inside = (x: number, z: number) =>
     riverColliders().some((c) => Math.abs(x - c.cx) < c.hx + R && Math.abs(z - c.cz) < c.hz + R);
 
@@ -76,7 +76,7 @@ describe('下枧河出生点安全（回归：出生在碰撞盒内会被锁死�
 });
 
 describe('离筏上岸安全（回归：固定外推 5.0 在急弯可能落进相邻水盒 → 锁死）', () => {
-  const R = 0.45;
+  const R = PLAYER_RADIUS;
   const inRiver = (x: number, z: number) =>
     riverColliders().some((c) => Math.abs(x - c.cx) < c.hx + R && Math.abs(z - c.cz) < c.hz + R);
 
@@ -120,7 +120,7 @@ describe('竹林撒点（固定种子 + 避让）', () => {
   });
 
   it('撒点不落入河道碰撞盒与结构碰撞盒', () => {
-    const R = 0.45;
+    const R = PLAYER_RADIUS;
     const inBox = (x: number, z: number, c: { cx: number; cz: number; hx: number; hz: number }) =>
       Math.abs(x - c.cx) < c.hx + R && Math.abs(z - c.cz) < c.hz + R;
     const STRUCT = [

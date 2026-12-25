@@ -7,7 +7,7 @@ import { boxMesh, cylMesh, sphereMesh } from '../core/assets';
 import { shade } from '../core/humanoid';
 import type { BoxCollider, CircleCollider, PlayerLook } from '../core/types';
 
-const PLAYER_RADIUS = 0.45;
+export const PLAYER_RADIUS = 0.45;
 const WALK_SPEED = 4.2;
 
 /** 世界边界（软钳制）：防止玩家走出地面悬空。纯函数，可单测。 */

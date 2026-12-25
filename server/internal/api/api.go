@@ -66,7 +66,7 @@ func (s *Server) Handler() http.Handler {
 		defer func() {
 			if rec := recover(); rec != nil {
 				log.Printf("[panic] %v", rec)
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "服务器内部错误"})
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "服务器内部错误", "code": "internal"})
 			}
 		}()
 		s.setCORS(w, r)
@@ -118,7 +118,7 @@ func (s *Server) routes() {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if err := s.st.Ping(); err != nil {
 		log.Printf("[health] 数据库不可用: %v", err)
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "degraded", "error": "数据库不可用"})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "degraded", "error": "数据库不可用", "code": "db_unavailable"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})

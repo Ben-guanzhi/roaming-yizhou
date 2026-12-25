@@ -105,7 +105,8 @@ export class SipailouScene extends SceneBase {
       { x: S, y: 0.4, z: -S, sx: 3, sy: 0.8, sz: 3, color: C.pavilionStone },
       { x: -S, y: 0.4, z: S, sx: 3, sy: 0.8, sz: 3, color: C.pavilionStone },
       { x: S, y: 0.4, z: S, sx: 3, sy: 0.8, sz: 3, color: C.pavilionStone },
-      // 四面墙：门洞宽 7（居中，墙段 sz=9 各占一侧），两侧各留 5 段墙
+      // 四面墙：门洞居中，开口宽 16（每侧一段长 9 的墙，中心 ±(S-1.5)=±12.5，内缘 ±8；
+      // 碰撞体 hx/hz=4.7 → 间隙 15.6，四向可穿行）
       { x: -S, y: 3, z: -(S - 1.5), sx: 1.2, sy: 5, sz: 9, color: C.wallStone },
       { x: S, y: 3, z: -(S - 1.5), sx: 1.2, sy: 5, sz: 9, color: C.wallStone },
       { x: -S, y: 3, z: S - 1.5, sx: 1.2, sy: 5, sz: 9, color: C.wallStone },

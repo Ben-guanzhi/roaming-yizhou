@@ -20,6 +20,7 @@ import type { SceneContext } from '../core/sceneManager';
 import { makeInteractStrategy, stageDialogId } from '../interactions/strategies';
 import { CHECKIN_LABELS } from '../data/scenes';
 import type { InteractDef } from '../core/types';
+import { PLAYER_RADIUS } from '../player/player';
 
 const C = {
   ground: GROUND_COOL,
@@ -103,9 +104,6 @@ export function riverColliders(): Array<{ cx: number; cz: number; hx: number; hz
   }
   return out;
 }
-
-/** 玩家碰撞半径（与 player.ts 的 PLAYER_RADIUS 一致；碰撞判定同款）。 */
-const PLAYER_RADIUS = 0.45;
 
 /** 场景内固定结构碰撞盒（寨子 + 对歌台台基）：竹林/离筏需避开。 */
 const STRUCTURE_BOXES: Array<{ cx: number; cz: number; hx: number; hz: number }> = [

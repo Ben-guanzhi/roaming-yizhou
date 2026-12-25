@@ -5,9 +5,9 @@
  * 回归：bounds 取反/越界时必须 clamp，而不是放行。
  */
 import { describe, it, expect } from 'vitest';
-import { clampToWorldBounds, resolveCollision } from '../src/player/player';
+import { clampToWorldBounds, resolveCollision, PLAYER_RADIUS } from '../src/player/player';
 
-const R = 0.45;
+const R = PLAYER_RADIUS;
 
 describe('clampToWorldBounds', () => {
   it('边界内原样返回（含负坐标）', () => {

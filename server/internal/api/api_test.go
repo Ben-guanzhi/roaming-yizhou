@@ -101,6 +101,9 @@ func TestHealthDegradesWhenStoreDown(t *testing.T) {
 	if res.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("store 关闭后 health 应 503，got %d %v", res.StatusCode, out)
 	}
+	if out["code"] != "db_unavailable" {
+		t.Fatalf("health degraded 响应缺 code = %v", out)
+	}
 }
 
 // 回归：向 logout 塞任意垃圾令牌仍 200 幂等（幂等设计），但不产生写事务（防写放大）。
@@ -492,6 +495,9 @@ func TestPanicRecovery(t *testing.T) {
 	}
 	if out["error"] != "服务器内部错误" {
 		t.Fatalf("panic 响应体 = %v", out)
+	}
+	if out["code"] != "internal" {
+		t.Fatalf("panic 响应缺 machine-readable code = %v", out)
 	}
 }
 

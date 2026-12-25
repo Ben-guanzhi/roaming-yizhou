@@ -211,6 +211,17 @@
 
 **验收（已实测）**：服务端 `gofmt -l .` 无输出 + `go vet ./...` + `go test -count=1 ./...` 全绿（含 `TestHealthDegradesWhenStoreDown`、`TestSecurityHeaders`、`TestOpenMigratesLegacyRateHits`）；前端 `tsc --noEmit` 零错误 + vitest 全绿 + `vite build` 通过；`CI=1 E2E_TARGET=go npm run test:e2e`（模拟 CI 环境）五场景进出、零控制台异常、零 CSP 违规；workflow YAML 经 js-yaml 解析通过。
 
+### 阶段 9：P3 残留收尾（2026-12-25）✅ 已完成
+
+P3 清单逐项复核：多数项已在前序阶段落地（灯笼 count=8 填满、水面 offset 回绕、共享 AudioContext、世界边界、交互半径走 `def.radius`、走廊常数集中、路面 Z-fighting 错开、匾额托架、409/注销再认证/`UserByToken`/Caddy 安全头）。本轮补齐仍存的 4 处残留：
+
+1. **删 `splitEnv` 死代码**：`config.go` 中零调用方（`corsOrigins`/`parseProxies` 各自内联 split），整函数删除。
+2. **错误响应补机器可读 `code`**：panic 500 → `code=internal`、health 503 → `code=db_unavailable`（其余错误路径已有 `code`）；`TestPanicRecovery`、`TestHealthDegradesWhenStoreDown` 增断言。
+3. **`PLAYER_RADIUS` 单一来源**：`player.ts` 导出，`xiajian.ts` 与 `player-bounds`/`scene-reachability`/`xiajian-path` 三个测试改 import，删除 6 处 `0.45` 复制（`collision.test.ts` 的 `1.45` 是显式期望值，保留）。
+4. **四牌楼门洞注释对齐几何**：注释原称「门洞宽 7」，实际几何为每侧一段长 9 的墙、中心 ±12.5 → 视觉开口 16、碰撞体间隙 15.6（`sipailou.ts`），按实测改写注释（几何未动）。
+
+**验收（已实测）**：服务端 `gofmt -l .` 无输出 + `go vet ./...` + `go build ./...` + `go test -count=1 ./...` 全绿；前端 `npx tsc --noEmit` 零错误 + `npx vitest run` 全绿 + `npx vite build` 通过；`CI=1 E2E_TARGET=go npm run test:e2e` 零控制台异常、零 CSP 违规。
+
 ---
 
 ## 4. 风险与决策点

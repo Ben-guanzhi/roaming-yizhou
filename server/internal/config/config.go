@@ -78,18 +78,6 @@ func envInt(k string, def int) int {
 	return def
 }
 
-func splitEnv(k, def string) []string {
-	v := env(k, def)
-	parts := strings.Split(v, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if s := strings.TrimSpace(p); s != "" {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
 // corsOrigins：未设置则用本地默认；显式设为空（如生产同源部署）则返回空切片。
 // 通配 `*` 会被丢弃（带 Authorization 的 API 不允许任意来源，须显式列域名）。
 func corsOrigins() []string {
